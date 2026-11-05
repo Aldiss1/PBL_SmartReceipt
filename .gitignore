@@ -8,3 +8,6 @@ __pycache__/
 .ipynb_checkpoints/
 ML/OCR Struk Belanja.v2i.coco/
 ML/OCR Struk Belanja.v2i.coco.zip
+
+# SDD scratch workspace (plans ledgers, briefs, review packages)
+.superpowers/

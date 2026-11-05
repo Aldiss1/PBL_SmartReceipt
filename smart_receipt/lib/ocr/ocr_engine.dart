@@ -74,6 +74,9 @@ class MlKitOcrEngine implements OcrEngine {
             top: line.boundingBox.top,
             right: line.boundingBox.right,
             bottom: line.boundingBox.bottom,
+            // Android only; null on iOS. Kept nullable so downstream can
+            // ignore it gracefully instead of guessing a fake value.
+            confidence: line.confidence,
           ),
         );
       }

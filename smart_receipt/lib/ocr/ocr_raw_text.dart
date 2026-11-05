@@ -16,6 +16,24 @@ class OcrRawResult {
   /// Average per-line recognition confidence is not exposed by ML Kit, so we
   /// approximate text quality from the number of usable lines.
   int get lineCount => lines.length;
+
+  /// Mean of the per-line confidences ML Kit reports (Android only; iOS
+  /// yields `null`), over the lines that actually carry one. `null` when no
+  /// line does, so callers must treat its absence as "no signal" rather than
+  /// zero — a zero would look like "the engine is sure this is garbage".
+  double? get averageConfidence {
+    double sum = 0;
+    int count = 0;
+    for (final OcrLine line in lines) {
+      final double? c = line.confidence;
+      if (c == null) {
+        continue;
+      }
+      sum += c;
+      count++;
+    }
+    return count == 0 ? null : sum / count;
+  }
 }
 
 /// One recognised line of text and its bounding box in image pixels.
@@ -26,6 +44,7 @@ class OcrLine {
     required this.top,
     required this.right,
     required this.bottom,
+    this.confidence,
   });
 
   final String text;
@@ -33,6 +52,11 @@ class OcrLine {
   final double top;
   final double right;
   final double bottom;
+
+  /// ML Kit's per-line recognition confidence, `0..1`. `null` on iOS and
+  /// wherever the engine does not report it; consumers must degrade to the
+  /// confidence-free path when it is absent.
+  final double? confidence;
 
   double get centerY => (top + bottom) / 2;
 

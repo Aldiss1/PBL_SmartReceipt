@@ -100,6 +100,35 @@ Ini yang paling mendekati pemakaian nyata — minimarket, bukan restoran:
 | Held-out C (10) | item ketemu | 25/31 (80,6%) | **26/31 (83,9%)** |
 | Held-out C (10) | jumlah item tepat | 2/10 | **6/10** |
 
+### Confidence tie-breaker + voting amount (2026-11-06)
+
+Fitur baru: confidence ML Kit sebagai tie-breaker pemilihan hasil retry, dan
+voting per-baris amount antar tiga varian resolusi-sama (asli + sharpened +
+binarized) saat scan lemah. Diukur A/B di emulator (Android 16) pada commit
+base `7101f3b` vs `092c3c2`.
+
+| Set | Metrik | Sebelum | Sesudah |
+|---|---|---|---|
+| Dev (10) | CER | 12,3% | 12,3% |
+| Dev (10) | WER | 21,9% | 21,9% |
+| Dev (10) | item ketemu | 34/51 (66,7%) | 34/51 (66,7%) |
+| Dev (10) | total tepat | 8/10 | 8/10 |
+| Subset 5 struk | CER | 9,9% | 9,9% |
+
+Hasil **identik per-struk**, bukan regresi: keempat struk sehat tidak memicu
+retry (voting memang hanya jalan saat lemah), dan tiga struk lemah (cord_02,
+cord_04, cord_05) rusak pada **nama item / pergeseran kolom**, bukan pada
+digit amount — yang dibaca konsisten di semua varian sehingga voting
+berhak tidak mengubah apa pun. Buktinya voting benar-benar berjalan: waktu
+test dev naik 00:52 → 02:10 karena dua pass OCR tambahan di struk lemah.
+
+Arti praktis: fitur ini adalah jaring pengaman, bukan perbaikan untuk data
+dev. Manfaatnya baru terlihat pada struk yang digit amount-nya salah baca di
+satu varian tapi benar di varian lain; set dev tidak memuat kasus itu. Untuk
+mengukurnya secara sah dibutuhkan set held-out **baru** (sisa 14 struk
+validation yang belum dipakai), karena A–C sudah terbakar dan D hanya boleh
+diukur sekali.
+
 ### Angka yang boleh dikutip (held-out D, diukur sekali)
 
 | Metrik | Nilai |

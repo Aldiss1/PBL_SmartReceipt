@@ -8,6 +8,7 @@ import 'image_quality.dart';
 import 'ocr_engine.dart';
 import 'ocr_raw_text.dart';
 import 'ocr_text_corrector.dart';
+import 'ocr_voting.dart';
 import 'receipt_parser.dart';
 
 /// Everything produced by scanning one receipt.
@@ -316,6 +317,66 @@ class OcrService {
         await attempt(binaryPath);
       } catch (_) {
         // Ignore.
+      }
+    }
+
+    // 4. Amount voting — re-read the prepared image in two more same-resolution
+    //    variants (sharpened, binarised) and let a strict majority decide each
+    //    amount line. This is the last strategy because it costs two extra OCR
+    //    passes, so it only runs when the scan is still weak. A vote that does
+    //    not change a single line keeps the existing result, and a vote that
+    //    parses worse loses on score.
+    if (_isWeak(best)) {
+      final List<OcrRawResult> votedVariants = <OcrRawResult>[bestRaw];
+      final List<String> votePaths = <String>[];
+      try {
+        final String sharpenedPath = '${dir.path}/ocr_sharpened_$stamp.jpg';
+        await _preprocessor.prepareSharpened(
+          preparedPath: quality.preparedPath,
+          outputPath: sharpenedPath,
+        );
+        votePaths.add(sharpenedPath);
+      } catch (_) {
+        // Ignore; the vote simply has fewer readers.
+      }
+      try {
+        final String binaryPath = '${dir.path}/ocr_vote_binary_$stamp.jpg';
+        await _preprocessor.prepareBinarized(
+          preparedPath: quality.preparedPath,
+          outputPath: binaryPath,
+        );
+        votePaths.add(binaryPath);
+      } catch (_) {
+        // Ignore; the vote simply has fewer readers.
+      }
+
+      for (final String path in votePaths) {
+        try {
+          votedVariants.add(correctOcrText(await _engine.recognize(path)));
+        } catch (_) {
+          // A failed variant read simply does not get a vote.
+        }
+      }
+
+      if (votedVariants.length >= 2) {
+        final OcrRawResult votedRaw = voteAmounts(votedVariants);
+        // voteAmounts preserves the primary's line count and order, so the
+        // texts can be compared position by position.
+        final bool changed = votedRaw.lines.asMap().entries
+            .any((MapEntry<int, OcrLine> e) =>
+                e.value.text != bestRaw.lines[e.key].text);
+        final ParsedReceipt votedParsed = _parser.parse(votedRaw);
+        // A changed vote wins a score tie: a strict majority of readings backs
+        // the change, which the lone primary reading cannot claim. An
+        // unchanged vote or a worse-scoring vote leaves the existing best in
+        // place, so voting can never force a bad result.
+        final int votedScore = ReceiptParser.scoreOf(votedParsed);
+        if (votedScore > ReceiptParser.scoreOf(best) ||
+            (votedScore == ReceiptParser.scoreOf(best) && changed)) {
+          best = votedParsed;
+          bestRaw = votedRaw;
+          bestConf = votedRaw.averageConfidence;
+        }
       }
     }
 

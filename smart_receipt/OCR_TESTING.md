@@ -105,7 +105,7 @@ Ini yang paling mendekati pemakaian nyata — minimarket, bukan restoran:
 Fitur baru: confidence ML Kit sebagai tie-breaker pemilihan hasil retry, dan
 voting per-baris amount antar tiga varian resolusi-sama (asli + sharpened +
 binarized) saat scan lemah. Diukur A/B di emulator (Android 16) pada commit
-base `7101f3b` vs `092c3c2`.
+base `7101f3b` vs `8d01156` (setelah review + perbaikan).
 
 | Set | Metrik | Sebelum | Sesudah |
 |---|---|---|---|
@@ -120,7 +120,8 @@ retry (voting memang hanya jalan saat lemah), dan tiga struk lemah (cord_02,
 cord_04, cord_05) rusak pada **nama item / pergeseran kolom**, bukan pada
 digit amount — yang dibaca konsisten di semua varian sehingga voting
 berhak tidak mengubah apa pun. Buktinya voting benar-benar berjalan: waktu
-test dev naik 00:52 → 02:10 karena dua pass OCR tambahan di struk lemah.
+test dev naik 00:52 (baseline) → ~02:04 (sesudah) karena pass OCR tambahan
+di struk lemah (binarized di-reuse, sharpened +1 pass).
 
 Arti praktis: fitur ini adalah jaring pengaman, bukan perbaikan untuk data
 dev. Manfaatnya baru terlihat pada struk yang digit amount-nya salah baca di

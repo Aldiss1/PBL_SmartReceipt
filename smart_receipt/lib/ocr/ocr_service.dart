@@ -42,6 +42,35 @@ class OcrFailure implements Exception {
   String toString() => message;
 }
 
+/// Chooses the better of two OCR candidate parses.
+///
+/// The parser's structural score ([ReceiptParser.scoreOf]) is authoritative;
+/// per-line confidence from ML Kit only breaks an exact tie, and only when
+/// both readings actually report it. iOS never reports confidence (it comes
+/// back `null`), so on that platform this reduces to the plain score
+/// comparison — the confidence layer can only help, never hurt, and the
+/// existing reading always wins a dead heat.
+///
+/// Returns `1` when [a] is at least as good as [b], `2` when [b] is.
+int pickBetterResult(
+  ParsedReceipt a,
+  double? confidenceA,
+  ParsedReceipt b,
+  double? confidenceB,
+) {
+  final int scoreA = ReceiptParser.scoreOf(a);
+  final int scoreB = ReceiptParser.scoreOf(b);
+  if (scoreA != scoreB) {
+    return scoreA > scoreB ? 1 : 2;
+  }
+  if (confidenceA != null &&
+      confidenceB != null &&
+      confidenceB > confidenceA) {
+    return 2;
+  }
+  return 1;
+}
+
 /// Pipeline stages, surfaced so the UI can show real progress.
 enum OcrStage { preprocessing, recognizing, parsing, done }
 
@@ -196,14 +225,21 @@ class OcrService {
     final int stamp = DateTime.now().millisecondsSinceEpoch;
     ParsedReceipt best = parsed;
     OcrRawResult bestRaw = raw;
+    double? bestConf = raw.averageConfidence;
 
     Future<void> attempt(String path) async {
       final OcrRawResult retryRaw =
           correctOcrText(await _engine.recognize(path));
       final ParsedReceipt retryParsed = _parser.parse(retryRaw);
-      if (ReceiptParser.scoreOf(retryParsed) > ReceiptParser.scoreOf(best)) {
+      if (pickBetterResult(
+        best,
+        bestConf,
+        retryParsed,
+        retryRaw.averageConfidence,
+      ) == 2) {
         best = retryParsed;
         bestRaw = retryRaw;
+        bestConf = retryRaw.averageConfidence;
       }
     }
 

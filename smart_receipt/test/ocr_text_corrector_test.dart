@@ -197,5 +197,35 @@ void main() {
       // `SUB TOTAL` came back as `Sub Tota l`.
       expect(_fix('Sub Tota l 60.454'), contains('SUB TOTAL'));
     });
+
+    group('confidence preservation', () {
+      test('correctOcrText keeps per-line confidence intact', () {
+        final OcrRawResult raw = OcrRawResult(
+          lines: <OcrLine>[
+            OcrLine(
+                text: 'T0TAL 33.900',
+                left: 0,
+                top: 0,
+                right: 100,
+                bottom: 10,
+                confidence: 0.93),
+            OcrLine(
+                text: 'AQUA 600ML',
+                left: 0,
+                top: 20,
+                right: 100,
+                bottom: 30),
+          ],
+          fullText: 'T0TAL 33.900\nAQUA 600ML',
+        );
+
+        final OcrRawResult corrected = correctOcrText(raw);
+
+        expect(corrected.lines[0].confidence, 0.93);
+        expect(corrected.lines[1].confidence, isNull);
+        // The text fixes still happen — preservation must not skip them.
+        expect(corrected.lines[0].text, contains('TOTAL'));
+      });
+    });
   });
 }

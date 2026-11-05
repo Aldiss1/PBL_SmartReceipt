@@ -41,6 +41,9 @@ OcrRawResult correctOcrText(OcrRawResult raw) {
         top: line.top,
         right: line.right,
         bottom: line.bottom,
+        // The corrector rewrites text only; the engine's per-line confidence
+        // must survive so the retry tie-breaker can actually see it.
+        confidence: line.confidence,
       ),
   ];
 

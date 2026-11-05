@@ -7,6 +7,7 @@ import 'package:image/image.dart' as img;
 import 'package:smart_receipt/ocr/ocr_engine.dart';
 import 'package:smart_receipt/ocr/ocr_raw_text.dart';
 import 'package:smart_receipt/ocr/ocr_service.dart';
+import 'package:smart_receipt/ocr/receipt_parser.dart';
 
 /// OCR engine stub: answers per path substring so the test can tell the
 /// first pass, the sharpened pass and the binarised pass apart.
@@ -33,6 +34,18 @@ class _FakeOcrEngine implements OcrEngine {
 
   @override
   Future<void> dispose() async {}
+}
+
+/// Parser that throws when asked to parse the voted raw, to prove the voting
+/// block honours its best-effort contract.
+class _ThrowingParser extends ReceiptParser {
+  @override
+  ParsedReceipt parse(OcrRawResult raw) {
+    if (raw.fullText.contains('VOTE-TRIGGER')) {
+      throw StateError('simulated parse failure');
+    }
+    return super.parse(raw);
+  }
 }
 
 OcrLine _line(String text, int i) => OcrLine(
@@ -121,6 +134,90 @@ void main() {
 
     expect(scan.parsed.items.length, 1);
     expect(scan.parsed.items.single.price, 3500);
+  });
+
+  OcrRawResult _rawConf(List<String> texts, double conf) => OcrRawResult(
+      lines: <OcrLine>[
+        for (int i = 0; i < texts.length; i++)
+          OcrLine(
+            text: texts[i],
+            left: 10,
+            top: 10.0 + i * 20,
+            right: 200,
+            bottom: 25.0 + i * 20,
+            confidence: conf,
+          ),
+      ],
+      fullText: texts.join('\n'));
+
+  test('tied retry candidates are decided by the reported confidence',
+      () async {
+    // First pass and the crop retry parse identically (score 10 each); only
+    // the reported confidence differs. The higher-confidence reading must
+    // become the result — which is observable through scan.raw.
+    final _FakeOcrEngine engine = _FakeOcrEngine(
+      overrides: <String, OcrRawResult>{
+        'crop': _rawConf(<String>['AQUA 600ML 3.500'], 0.9),
+      },
+      defaultResult: _rawConf(<String>['AQUA 600ML 3.500'], 0.4),
+    );
+    final OcrService service = OcrService(engine: engine);
+    addTearDown(service.dispose);
+
+    final String src = await writeWhiteJpg('src.jpg');
+    final OcrScanResult scan = await service.process(src);
+
+    expect(scan.parsed.items.length, 1);
+    expect(scan.raw.averageConfidence, closeTo(0.9, 1e-9),
+        reason: 'the tied crop reading (confidence 0.9) must win over '
+            'the first pass (confidence 0.4)');
+  });
+
+  /// Parser that throws when it is asked to parse the voted raw, to prove the
+  /// voting block honours its best-effort contract.
+  test('a parse failure inside the voting block keeps the previous best',
+      () async {
+    // First pass is weak; both variants agree on a different amount, so the
+    // voted raw is built and its parse throws. The scan must still complete
+    // with the pre-vote reading instead of failing outright.
+    final _FakeOcrEngine engine = _FakeOcrEngine(
+      overrides: <String, OcrRawResult>{
+        'sharpened': _raw(<String>['AQUA 600ML VOTE-TRIGGER 3.900']),
+        'binary': _raw(<String>['AQUA 600ML VOTE-TRIGGER 3.900']),
+      },
+      defaultResult: _raw(<String>['AQUA 600ML 3.500']),
+    );
+    final OcrService service =
+        OcrService(engine: engine, parser: _ThrowingParser());
+    addTearDown(service.dispose);
+
+    final String src = await writeWhiteJpg('src.jpg');
+    final OcrScanResult scan = await service.process(src);
+
+    expect(scan.parsed.items.length, 1);
+    expect(scan.parsed.items.single.price, 3500);
+  });
+
+  test('the binarised variant is OCR\'d at most once per weak scan', () async {
+    final _FakeOcrEngine engine = _FakeOcrEngine(
+      overrides: <String, OcrRawResult>{
+        'sharpened': _raw(<String>['AQUA 600ML 3.900']),
+        'binary': _raw(<String>['AQUA 600ML 3.900']),
+      },
+      defaultResult: _raw(<String>['AQUA 600ML 3.500']),
+    );
+    final OcrService service = OcrService(engine: engine);
+    addTearDown(service.dispose);
+
+    final String src = await writeWhiteJpg('src.jpg');
+    await service.process(src);
+
+    final int binaryReads = engine.recognizedPaths
+        .where((String p) => p.contains('binary'))
+        .length;
+    expect(binaryReads, 1,
+        reason: 'strategy 3 already OCR\'s the binarised image; the vote must '
+            'reuse that reading instead of preparing and reading it again');
   });
 
   test('healthy first pass never runs the extra variant reads', () async {

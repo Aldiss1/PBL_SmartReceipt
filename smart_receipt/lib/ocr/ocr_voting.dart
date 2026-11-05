@@ -17,8 +17,9 @@
 //     had.
 //   - It works on normalised values: ML Kit mangles digits into lookalike
 //     letters (`O`, `l`), and `29.0OO` is the same amount as `29.000`. The
-//     text corrector still runs afterwards, so a letter-mangled majority is
-//     safe to keep.
+//     corrector has already run on every variant before the vote, so any
+//     adopted line is corrected text — voting only swaps between readings
+//     that are each already corrected.
 import 'dart:math' as math;
 
 import 'ocr_raw_text.dart';
@@ -67,9 +68,12 @@ const Map<String, String> _letterToDigit = <String, String>{
 ///
 /// Tokens without a digit (`TOTAL`, `INDOMIE`) are labels and skipped; every
 /// token that does contain a digit must reduce to a clean `[\d.,]+` string or
-/// the line is not an amount line at all (e.g. a product name like
-/// `AQUA 600ML` keeps `600ml`… note that one contains a letter after the
-/// digits, so it normalises with the letter and stays non-amount).
+/// the line is not an amount line at all. Pack-size tokens are *not* rejected
+/// the way the corrector's `_isPackSize` does: `600ML` reduces to `600`
+/// (letters are substituted then stripped), so a line with a pack size still
+/// counts as an amount line and the pack digits join the vote key. That is
+/// deliberately conservative — it can only veto a change, never adopt a wrong
+/// one, because the same token is read the same way in every variant.
 String _amountKey(OcrLine line) {
   final List<String> tokens = line.text.trim().split(RegExp(r'\s+'));
   final List<String> keys = <String>[];

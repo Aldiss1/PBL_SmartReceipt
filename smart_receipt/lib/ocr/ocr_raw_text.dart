@@ -13,8 +13,8 @@ class OcrRawResult {
 
   bool get isEmpty => lines.isEmpty || fullText.trim().isEmpty;
 
-  /// Average per-line recognition confidence is not exposed by ML Kit, so we
-  /// approximate text quality from the number of usable lines.
+  /// Number of recognised lines. Text quality is approximated from this when
+  /// the engine does not report per-line confidence (see [averageConfidence]).
   int get lineCount => lines.length;
 
   /// Mean of the per-line confidences ML Kit reports (Android only; iOS

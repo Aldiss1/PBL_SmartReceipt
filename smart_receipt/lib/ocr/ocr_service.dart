@@ -78,13 +78,14 @@ enum OcrStage { preprocessing, recognizing, parsing, done }
 /// Orchestrates the full pipeline:
 /// capture → preprocess (rotation/blur/low-light) → ML Kit OCR → parse.
 class OcrService {
-  OcrService({OcrEngine? engine, ImagePreprocessor? preprocessor})
+  OcrService({OcrEngine? engine, ImagePreprocessor? preprocessor, ReceiptParser? parser})
       : _engine = engine ?? MlKitOcrEngine(),
-        _preprocessor = preprocessor ?? ImagePreprocessor();
+        _preprocessor = preprocessor ?? ImagePreprocessor(),
+        _parser = parser ?? ReceiptParser();
 
   final OcrEngine _engine;
   final ImagePreprocessor _preprocessor;
-  final ReceiptParser _parser = ReceiptParser();
+  final ReceiptParser _parser;
 
   Future<OcrScanResult> process(
     String sourcePath, {
@@ -228,7 +229,10 @@ class OcrService {
     OcrRawResult bestRaw = raw;
     double? bestConf = raw.averageConfidence;
 
-    Future<void> attempt(String path) async {
+    /// Runs one retry on [path]. Returns the corrected raw so callers that
+    /// need it later (amount voting reuses the binarised reading) can keep
+    /// it instead of re-reading the same image.
+    Future<OcrRawResult?> attempt(String path) async {
       final OcrRawResult retryRaw =
           correctOcrText(await _engine.recognize(path));
       final ParsedReceipt retryParsed = _parser.parse(retryRaw);
@@ -242,6 +246,7 @@ class OcrService {
         bestRaw = retryRaw;
         bestConf = retryRaw.averageConfidence;
       }
+      return retryRaw;
     }
 
     // 1. Perspective correction — crop the receipt out of the surrounding frame
@@ -307,14 +312,19 @@ class OcrService {
     }
 
     // 3. Local binarisation, for faded thermal print and uneven lighting.
+    //    The corrected raw is kept: strategy 4 votes with it instead of
+    //    preparing and re-reading the same image a second time.
+    OcrRawResult? binaryRaw;
     if (_isWeak(best)) {
       try {
         final String binaryPath = '${dir.path}/ocr_binary_$stamp.jpg';
-        await _preprocessor.prepareBinarized(
+        final String written = await _preprocessor.prepareBinarized(
           preparedPath: quality.preparedPath,
           outputPath: binaryPath,
         );
-        await attempt(binaryPath);
+        if (written == binaryPath) {
+          binaryRaw = await attempt(binaryPath);
+        }
       } catch (_) {
         // Ignore.
       }
@@ -322,60 +332,78 @@ class OcrService {
 
     // 4. Amount voting — re-read the prepared image in two more same-resolution
     //    variants (sharpened, binarised) and let a strict majority decide each
-    //    amount line. This is the last strategy because it costs two extra OCR
-    //    passes, so it only runs when the scan is still weak. A vote that does
-    //    not change a single line keeps the existing result, and a vote that
-    //    parses worse loses on score.
+    //    amount line. This is the last strategy because it costs an extra OCR
+    //    pass, so it only runs when the scan is still weak.
+    //
+    //    The vote is anchored on the FIRST-PASS reading, not on `best`: a crop
+    //    or perspective winner lives in a different coordinate space that IoU
+    //    matching cannot map, and a binarised winner would give the vote a
+    //    built-in 2-of-3 majority for itself. All three readers below share
+    //    the prepared image's resolution and coordinate space by construction.
+    //
+    //    A changed vote wins a score tie: a strict majority of readings backs
+    //    the change, which the lone first-pass reading cannot claim. An
+    //    unchanged vote or a worse-scoring vote leaves the existing best in
+    //    place, so voting can never force a bad result.
     if (_isWeak(best)) {
-      final List<OcrRawResult> votedVariants = <OcrRawResult>[bestRaw];
-      final List<String> votePaths = <String>[];
+      final List<OcrRawResult> votedVariants = <OcrRawResult>[raw];
+      final String sharpenedPath = '${dir.path}/ocr_sharpened_$stamp.jpg';
+      OcrRawResult? sharpenedRaw;
       try {
-        final String sharpenedPath = '${dir.path}/ocr_sharpened_$stamp.jpg';
-        await _preprocessor.prepareSharpened(
+        final String written = await _preprocessor.prepareSharpened(
           preparedPath: quality.preparedPath,
           outputPath: sharpenedPath,
         );
-        votePaths.add(sharpenedPath);
-      } catch (_) {
-        // Ignore; the vote simply has fewer readers.
-      }
-      try {
-        final String binaryPath = '${dir.path}/ocr_vote_binary_$stamp.jpg';
-        await _preprocessor.prepareBinarized(
-          preparedPath: quality.preparedPath,
-          outputPath: binaryPath,
-        );
-        votePaths.add(binaryPath);
-      } catch (_) {
-        // Ignore; the vote simply has fewer readers.
-      }
-
-      for (final String path in votePaths) {
-        try {
-          votedVariants.add(correctOcrText(await _engine.recognize(path)));
-        } catch (_) {
-          // A failed variant read simply does not get a vote.
+        if (written == sharpenedPath) {
+          sharpenedRaw = correctOcrText(await _engine.recognize(sharpenedPath));
         }
+      } catch (_) {
+        // Ignore; the vote simply has fewer readers.
+      }
+      if (sharpenedRaw != null) {
+        votedVariants.add(sharpenedRaw);
+      }
+      OcrRawResult? voteBinaryRaw = binaryRaw;
+      if (voteBinaryRaw == null) {
+        // Strategy 3 did not run or produced nothing: read the binarised
+        // variant the usual way rather than voting with two readers (a vote
+        // that cannot possibly change anything).
+        final String binaryPath = '${dir.path}/ocr_binary_$stamp.jpg';
+        try {
+          final String written = await _preprocessor.prepareBinarized(
+            preparedPath: quality.preparedPath,
+            outputPath: binaryPath,
+          );
+          if (written == binaryPath) {
+            voteBinaryRaw = correctOcrText(await _engine.recognize(binaryPath));
+          }
+        } catch (_) {
+          // Ignore; the vote simply has fewer readers.
+        }
+      }
+      if (voteBinaryRaw != null) {
+        votedVariants.add(voteBinaryRaw);
       }
 
       if (votedVariants.length >= 2) {
-        final OcrRawResult votedRaw = voteAmounts(votedVariants);
-        // voteAmounts preserves the primary's line count and order, so the
-        // texts can be compared position by position.
-        final bool changed = votedRaw.lines.asMap().entries
-            .any((MapEntry<int, OcrLine> e) =>
-                e.value.text != bestRaw.lines[e.key].text);
-        final ParsedReceipt votedParsed = _parser.parse(votedRaw);
-        // A changed vote wins a score tie: a strict majority of readings backs
-        // the change, which the lone primary reading cannot claim. An
-        // unchanged vote or a worse-scoring vote leaves the existing best in
-        // place, so voting can never force a bad result.
-        final int votedScore = ReceiptParser.scoreOf(votedParsed);
-        if (votedScore > ReceiptParser.scoreOf(best) ||
-            (votedScore == ReceiptParser.scoreOf(best) && changed)) {
-          best = votedParsed;
-          bestRaw = votedRaw;
-          bestConf = votedRaw.averageConfidence;
+        try {
+          final OcrRawResult votedRaw = voteAmounts(votedVariants);
+          // voteAmounts preserves the primary's line count and order, so the
+          // texts can be compared position by position.
+          final bool changed = votedRaw.lines.asMap().entries
+              .any((MapEntry<int, OcrLine> e) =>
+                  e.value.text != raw.lines[e.key].text);
+          final ParsedReceipt votedParsed = _parser.parse(votedRaw);
+          final int votedScore = ReceiptParser.scoreOf(votedParsed);
+          if (votedScore > ReceiptParser.scoreOf(best) ||
+              (votedScore == ReceiptParser.scoreOf(best) && changed)) {
+            best = votedParsed;
+            bestRaw = votedRaw;
+            bestConf = votedRaw.averageConfidence;
+          }
+        } catch (_) {
+          // A failure here must not take down a scan that already has a valid
+          // result — the same best-effort contract as every other strategy.
         }
       }
     }

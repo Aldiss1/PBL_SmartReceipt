@@ -44,7 +44,11 @@ class FeatureBlock {
   /// Membaca satu blok dari objek JSON artefak model.
   ///
   /// Nilai yang absen memakai default scikit-learn: `ngram_range` [1, 1],
-  /// `lowercase` true, `sublinear_tf` true, `norm` 'l2', dan `weight` 1.0.
+  /// `lowercase` true, `sublinear_tf` false, dan `norm` 'l2'. `weight` 1.0
+  /// adalah default `FeatureUnion`, bukan `TfidfVectorizer`.
+  ///
+  /// Exporter selalu menulis keenam kunci itu, jadi default hanya berlaku untuk
+  /// fixture buatan tangan.
   factory FeatureBlock.fromJson(Map<String, dynamic> json) {
     final Object? range = json['ngram_range'];
     final List<int> ngramRange;
@@ -101,7 +105,7 @@ class FeatureBlock {
       analyzer: json['analyzer'] as String? ?? 'word',
       minN: ngramRange[0],
       maxN: ngramRange[1],
-      sublinearTf: json['sublinear_tf'] as bool? ?? true,
+      sublinearTf: json['sublinear_tf'] as bool? ?? false,
       lowercase: json['lowercase'] as bool? ?? true,
       norm: rawNorm as String? ?? 'l2',
       tokenPattern: json['token_pattern'] as String?,
@@ -123,6 +127,8 @@ class FeatureBlock {
   final int maxN;
 
   /// Bila true, tf = `1 + ln(count)`; bila false, tf = `count`.
+  ///
+  /// Default `false` mengikuti `TfidfVectorizer(sublinear_tf=False)`.
   final bool sublinearTf;
 
   /// Bila true, teks di-lowercase sebelum tokenisasi.

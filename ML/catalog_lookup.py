@@ -127,7 +127,8 @@ def _resolve_entries(
     """Normalisasi nama + alias menjadi ``{name: entry}`` tanpa duplikat.
 
     Mengembalikan entri dan statistik pembangunan (``raw``, ``dropped_empty``,
-    ``duplicates``) untuk dilaporkan saat aset dibangkitkan.
+    ``duplicates``); :func:`build_catalog_asset` meneruskan statistik itu ke
+    pemanggilnya di bawah kunci ``stats``.
 
     ``category_id`` diambil dari :data:`training.LABEL_TO_CATEGORY_ID` agar
     katalog dan model memakai tabel yang sama. Kategori yang tidak ada di tabel
@@ -181,10 +182,14 @@ def build_catalog_asset(
     terkecil) agar hasilnya deterministik. Entri diurutkan menurut nama supaya
     file stabil antar-jalan.
 
-    Mengembalikan payload yang sama dengan isi file.
+    Mengembalikan isi aset (``version``, ``matching``, ``entries``) ditambah
+    kunci ``stats`` berisi hitungan pembangunan (``raw``, ``dropped_empty``,
+    ``duplicates``) untuk dilaporkan pemanggil. ``stats`` **tidak** ditulis ke
+    file: skema aset tetap hanya tiga kunci itu, karena file adalah kontrak
+    dengan mesin Dart.
     """
     raw = json.loads(Path(source).read_text(encoding="utf-8"))
-    resolved, _ = _resolve_entries(raw.get("products", []), preprocessor)
+    resolved, stats = _resolve_entries(raw.get("products", []), preprocessor)
     asset = {
         "version": ASSET_VERSION,
         "matching": dict(MATCHING_RULES),
@@ -196,7 +201,7 @@ def build_catalog_asset(
         json.dumps(asset, separators=(",", ":"), ensure_ascii=False),
         encoding="utf-8",
     )
-    return asset
+    return {**asset, "stats": stats}
 
 
 class CatalogMatcher:
@@ -258,9 +263,19 @@ class CatalogMatcher:
         """Cocokkan ``text`` mentah ke katalog.
 
         Mengembalikan ``(label, category_id, score)`` atau ``None`` bila tidak
-        ada entri yang cocok. Teks mentah dinormalkan **sekali** di sini
-        (``TextPreprocessor.normalize`` tidak idempoten, jadi jangan kirim teks
-        yang sudah dinormalkan).
+        ada entri yang cocok.
+
+        Teks dinormalkan **sekali** di sini, pada masukan mentah. Kirim teks
+        mentah, bukan teks yang sudah dinormalkan, supaya aturan tidak berjalan
+        dua kali; idempotensi ``TextPreprocessor.normalize`` tidak dijamin untuk
+        semua masukan, jadi pemanggil tidak boleh mengandalkannya.
+
+        Pada tier fuzzy, kandidat pertama dalam urutan tie-break (id kategori
+        terkecil, lalu nama terkecil) yang jaraknya <= ``max_edit_distance``
+        yang dipakai — **bukan** kandidat dengan jarak edit paling kecil. Untuk
+        Dart: jangan mengurutkan menurut jarak, karena dengan
+        ``max_edit_distance`` > 1 itu akan mengubah hasil dan menyimpang dari
+        oracle ini.
         """
         normalized = self.preprocessor.normalize(str(text))
         if not normalized:

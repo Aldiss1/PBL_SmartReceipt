@@ -40,6 +40,8 @@ dependencies:
 
   # Image Picker
   image_picker: ^1.0.4
+  google_mlkit_text_recognition: ^0.14.0
+  image: ^4.2.0
 
   # State Management
   provider: ^6.1.0
@@ -63,6 +65,8 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   sqflite_common_ffi: ^2.4.3
+  integration_test:
+    sdk: flutter
 
 # `package:sqlite3` (pulled in by sqflite_common_ffi for tests) downloads a
 # prebuilt SQLite binary from GitHub during its build hook. That hook also runs

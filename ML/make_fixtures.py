@@ -1,6 +1,6 @@
 """Bangkitkan fixture yang dipakai uji Dart, dari model produksi.
 
-Menghasilkan tiga berkas:
+Menghasilkan empat berkas:
 
 1. ``smart_receipt/assets/eval_dataset_dummy.json``
    ``{"_comment": ..., "samples": [{raw, kategori, categoryId}, ...]}`` —
@@ -24,6 +24,24 @@ Menghasilkan tiga berkas:
    ``ItemClassifier`` di Dart (yang menormalkan sekali lalu memberi teks
    ternormalisasi ke katalog dan ekstraktor fitur).
 
+4. ``smart_receipt/test/fixtures/review_gate.json``
+   ``{"_comment": ..., "split": "val", "n": ..., "threshold": ...,
+   "coverage": ..., "accepted_accuracy": ..., "accuracy": ...}`` — gate rencana
+   ("cakupan otomatis >= 0,60 dengan akurasi item diterima >= 0,92 **pada data
+   validasi**") diukur pada split ``val``.
+
+   **Model pengukurnya dilatih ulang dari train saja** (``fit_eval_model``,
+   seed=1 — resep metrik yang sama dengan ``train_real_model.py``). Artefak yang
+   dikirim tidak bisa dipakai untuk gate ini: ia dilatih pada train **+ val**,
+   jadi mengevaluasinya di val mengukur hafalan, bukan generalisasi. Angka
+   in-sample artefak tetap dicatat di kunci ``shipped_artifact_in_sample`` agar
+   kedua angka tidak pernah tertukar.
+
+   Jalur keputusan sama dengan orkestrator: normalisasi -> katalog -> model ->
+   fallback, dengan ``replay`` pada payload model evaluasi. Katalog **dipakai**
+   (``catalog_applied: true``), sehingga angkanya mencerminkan orkestrator yang
+   dikirim, bukan model telanjang.
+
 Jalankan setelah ``train_real_model.py``::
 
     python make_fixtures.py
@@ -36,6 +54,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -43,7 +62,7 @@ import pandas as pd
 
 import training as T
 from catalog_lookup import CatalogMatcher
-from export_linear import replay
+from export_linear import export_linear_model, replay
 from preprocessing import TextPreprocessor
 
 HERE = Path(__file__).resolve().parent
@@ -56,7 +75,14 @@ APP = PROJECT / "smart_receipt"
 MODEL_JSON = APP / "assets" / "model_kategori_linear.json"
 CATALOG_JSON = APP / "assets" / "katalog_produk.json"
 BASE_CSV = HERE / "Dataset_SmartReceipt_Sintetis.csv"
+
+#: Masukan latih untuk **model evaluasi** (bukan artefak). Resepnya harus sama
+#: dengan `train_real_model.py` agar gate validasi mereproduksi angka Task 4.
+CATALOG_TRAIN_CSV = HERE / "Dataset_Katalog_Indonesia_Sintetis_v1.csv"
+REAL_TRAIN_CSV = HERE / "real_struk_train.csv"
+
 EVAL_ASSET = APP / "assets" / "eval_dataset_dummy.json"
+REVIEW_GATE_FIXTURE = APP / "test" / "fixtures" / "review_gate.json"
 FIXTURES = APP / "test" / "fixtures"
 
 EVAL_SAMPLES = 300
@@ -191,6 +217,66 @@ def classify_expected(
     return _case(raw, "model", top_label, category_id, confidence, needs_review)
 
 
+def _split_metrics(
+    predictions: list[dict],
+    truth_ids: list[int],
+    true_labels: list[str] | None = None,
+) -> dict:
+    """Akurasi, cakupan, dan akurasi-diterima untuk satu daftar prediksi.
+
+    ``coverage`` = porsi yang **tidak** ditandai review; ``accepted_accuracy``
+    dihitung hanya atas item yang diterima, sama seperti gate di Dart dan
+    ``training.review_report``.
+
+    Bila ``true_labels`` diberikan, metrik ruang 15 label ikut dihitung
+    (``accuracy_15``/``accepted_accuracy_15``) supaya angka fixture bisa
+    ditelusuri ke laporan Task 4, yang mengukur di ruang itu.
+    """
+    total = len(predictions)
+    if total == 0:
+        raise ValueError("tidak ada baris untuk diukur")
+    if len(truth_ids) != total:
+        raise ValueError(f"panjang truth {len(truth_ids)} != prediksi {total}")
+    if true_labels is not None and len(true_labels) != total:
+        raise ValueError(f"panjang label {len(true_labels)} != prediksi {total}")
+
+    correct = sum(
+        1 for p, t in zip(predictions, truth_ids) if p["categoryId"] == t
+    )
+    accepted = [
+        (p, t) for p, t in zip(predictions, truth_ids) if not p["needsReview"]
+    ]
+    accepted_correct = sum(1 for p, t in accepted if p["categoryId"] == t)
+
+    metrics = {
+        "accuracy": correct / total,
+        "coverage": len(accepted) / total,
+        "accepted_accuracy": (
+            accepted_correct / len(accepted) if accepted else 0.0
+        ),
+        "sources": dict(Counter(p["source"] for p in predictions)),
+    }
+
+    if true_labels is not None:
+        correct_15 = sum(
+            1 for p, label in zip(predictions, true_labels) if p["topLabel"] == label
+        )
+        accepted_15 = [
+            (p, label)
+            for p, label in zip(predictions, true_labels)
+            if not p["needsReview"]
+        ]
+        accepted_correct_15 = sum(
+            1 for p, label in accepted_15 if p["topLabel"] == label
+        )
+        metrics["accuracy_15"] = correct_15 / total
+        metrics["accepted_accuracy_15"] = (
+            accepted_correct_15 / len(accepted_15) if accepted_15 else 0.0
+        )
+
+    return metrics
+
+
 # ---------------------------------------------------------------------------
 def build_eval_dataset(test: pd.DataFrame) -> list[dict]:
     """Ambil sampel berimbang per label dari split test."""
@@ -279,6 +365,180 @@ def _assert_empty_vector_always_reviewed(payload: dict) -> None:
             f"{peak:.6f} >= review_threshold {threshold:.6f}: aturan "
             "!hasFeatures di Dart bisa berbeda dari oracle; tangani eksplisit"
         )
+
+
+def _fit_eval_model_payload(
+    preprocessor: TextPreprocessor,
+    shipped_payload: dict,
+    train: pd.DataFrame,
+    val: pd.DataFrame,
+    test: pd.DataFrame,
+) -> dict:
+    """Latih ulang **model evaluasi** (train saja) dan ekspor ke payload JSON.
+
+    Resepnya disalin dari ``train_real_model.py``: ``fit_eval_model`` pada
+    ``train`` + baris katalog, produk val/test dikecualikan, seed=1, augmentasi
+    bawaan. Tanpa ini gate validasi tidak bisa diukur: artefak produksi dilatih
+    pada train **+ val**, sehingga val adalah data latih bagi artefak itu.
+
+    Payload ditulis ke direktori sementara lalu dikembalikan; tidak ada berkas
+    artefak yang disentuh. Ambang review yang dipakai adalah ambang artefak yang
+    dikirim, jadi kedua payload memakai angka yang sama.
+    """
+    # Impor lokal: hanya jalur gate yang butuh sklearn/joblib, sehingga
+    # `--only-preprocessing` tetap ringan dan bebas dependensi model.
+    from train_real_model import load_csv
+
+    catalog_training = load_csv(CATALOG_TRAIN_CSV, preprocessor)
+    real_train = load_csv(REAL_TRAIN_CSV, preprocessor)
+
+    held_out: set[str] = set()
+    for frame in (val, test):
+        if "nama_produk" in frame.columns:
+            held_out |= set(frame["nama_produk"])
+
+    model = T.fit_eval_model(
+        train,
+        catalog_training,
+        preprocessor,
+        held_out_products=held_out,
+        params=dict(T.DEFAULT_PARAMS),
+        n_noisy=T.DEFAULT_NOISE_COPIES,
+        seed=1,
+        real_train=real_train,
+        real_noise_copies=T.DEFAULT_REAL_NOISE_COPIES,
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        payload = export_linear_model(
+            model,
+            Path(tmp) / "eval_model.json",
+            float(shipped_payload["review_threshold"]),
+        )
+    return payload
+
+
+def write_review_gate_fixture(
+    preprocessor: TextPreprocessor,
+    shipped_payload: dict,
+    train: pd.DataFrame,
+    val: pd.DataFrame,
+    test: pd.DataFrame,
+) -> dict:
+    """Tulis ``review_gate.json``: gate rencana diukur pada split **val**.
+
+    Dua pengukuran, sengaja dipisah agar tidak pernah tertukar:
+
+    * **top-level** — model evaluasi (train saja) dievaluasi pada val, lewat
+      jalur orkestrator yang sama dengan Dart (normalisasi -> katalog -> model
+      -> fallback). Inilah angka gate rencana.
+    * **shipped_artifact_in_sample** — artefak yang dikirim dievaluasi pada val.
+      Angka ini tinggi karena val ikut dilatih; ia bukan gate, hanya penanda
+      bahwa artefak+ambang masih berperilaku sama pada data yang ia lihat.
+    """
+    eval_payload = _fit_eval_model_payload(
+        preprocessor, shipped_payload, train, val, test
+    )
+    if eval_payload["review_threshold"] != shipped_payload["review_threshold"]:
+        raise AssertionError(
+            "ambang model evaluasi "
+            f"{eval_payload['review_threshold']} != ambang artefak "
+            f"{shipped_payload['review_threshold']}"
+        )
+    if (
+        eval_payload["label_to_category_id"]
+        != shipped_payload["label_to_category_id"]
+    ):
+        raise AssertionError(
+            "label_to_category_id model evaluasi berbeda dari artefak; gate "
+            "validasi tidak akan sebanding dengan uji aset"
+        )
+
+    catalog = CatalogMatcher(CATALOG_JSON, preprocessor)
+    raws = [str(value) for value in val["receipt_text"]]
+    true_labels = [str(value) for value in val["kategori"]]
+    truth_ids = [
+        int(shipped_payload["label_to_category_id"].get(label, 9))
+        for label in true_labels
+    ]
+
+    out_of_sample = _split_metrics(
+        [
+            classify_expected(eval_payload, preprocessor, catalog, raw)
+            for raw in raws
+        ],
+        truth_ids,
+        true_labels,
+    )
+    in_sample = _split_metrics(
+        [
+            classify_expected(shipped_payload, preprocessor, catalog, raw)
+            for raw in raws
+        ],
+        truth_ids,
+        true_labels,
+    )
+
+    fixture = {
+        "_comment": (
+            "Gate rencana pada split VALIDASI (bukan test): cakupan otomatis "
+            ">= 0,60 dengan akurasi item diterima >= 0,92. Angka top-level "
+            "diukur dengan MODEL EVALUASI yang dilatih ulang dari train saja "
+            "(fit_eval_model, seed=1, resep train_real_model.py), karena "
+            "artefak yang dikirim dilatih pada train+val sehingga val adalah "
+            "data latihnya. Jalur keputusan = orkestrator yang dikirim: "
+            "normalisasi -> katalog -> model -> fallback; katalog DIPAKAI "
+            "(catalog_applied=true). Top-level ada di ruang 9 kategori "
+            "aplikasi (sama dengan uji aset); label_space_15 adalah angka yang "
+            "sama di ruang 15 label, ruang yang dipakai laporan Task 4. "
+            "shipped_artifact_in_sample adalah artefak kiriman pada val "
+            "(in-sample) — BUKAN gate, dicatat supaya kedua angka tidak "
+            "tertukar. Dibangkitkan ML/make_fixtures.py."
+        ),
+        "split": "val",
+        "n": len(truth_ids),
+        "threshold": float(shipped_payload["review_threshold"]),
+        "coverage": out_of_sample["coverage"],
+        "accepted_accuracy": out_of_sample["accepted_accuracy"],
+        "accuracy": out_of_sample["accuracy"],
+        "catalog_applied": True,
+        "label_space": "9 kategori aplikasi (categoryId)",
+        "sources": out_of_sample["sources"],
+        "label_space_15": {
+            "accuracy": out_of_sample["accuracy_15"],
+            "accepted_accuracy": out_of_sample["accepted_accuracy_15"],
+        },
+        "shipped_artifact_in_sample": {
+            "accuracy": in_sample["accuracy"],
+            "coverage": in_sample["coverage"],
+            "accepted_accuracy": in_sample["accepted_accuracy"],
+            "accuracy_15": in_sample["accuracy_15"],
+            "accepted_accuracy_15": in_sample["accepted_accuracy_15"],
+            "note": (
+                "val ikut dilatih pada artefak produksi; angka ini mengukur "
+                "hafalan, bukan generalisasi, dan tidak boleh dipakai sebagai "
+                "gate"
+            ),
+        },
+    }
+    REVIEW_GATE_FIXTURE.write_text(
+        json.dumps(fixture, ensure_ascii=False, indent=1) + "\n",
+        encoding="utf-8",
+    )
+    print(
+        f"review_gate.json: split=val n={len(truth_ids)} "
+        f"coverage={out_of_sample['coverage']:.4f} "
+        f"accepted_accuracy={out_of_sample['accepted_accuracy']:.4f} "
+        f"accuracy={out_of_sample['accuracy']:.4f} "
+        f"sources={out_of_sample['sources']}"
+    )
+    print(
+        "  (ruang 15 label: "
+        f"accepted_accuracy={out_of_sample['accepted_accuracy_15']:.4f}; "
+        "artefak in-sample pada val: "
+        f"coverage={in_sample['coverage']:.4f} "
+        f"accepted_accuracy={in_sample['accepted_accuracy']:.4f})"
+    )
+    return fixture
 
 
 def main() -> None:
@@ -391,7 +651,10 @@ def main() -> None:
         f"({sampled_count} sampel + {len(prediction_rows) - sampled_count} adversarial)"
     )
 
-    # --- Ringkasan gate akurasi -------------------------------------------
+    # --- 4. Gate rencana pada split validasi ------------------------------
+    write_review_gate_fixture(preprocessor, payload, train, val, test)
+
+    # --- Ringkasan set uji (regresi, bukan gate rencana) -------------------
     predictions = [
         classify_expected(payload, preprocessor, catalog, sample["raw"])
         for sample in eval_samples
@@ -413,7 +676,7 @@ def main() -> None:
     )
     total = len(eval_samples)
     print(
-        f"gate: accuracy={correct}/{total}={correct / total:.1%} "
+        f"set uji (regresi): accuracy={correct}/{total}={correct / total:.1%} "
         f"coverage={len(accepted)}/{total}={len(accepted) / total:.1%} "
         f"accuracy_accepted={accepted_correct}/{len(accepted)}="
         f"{(accepted_correct / len(accepted) if accepted else 0.0):.1%}"

@@ -24,7 +24,8 @@ satu angka di bawah pada set yang sama **dibatalkan**.
 | heldout C (10, unseen) | 26/31 (83,9%) | 6/10 | 9/10 | 15,0% (55/367) | 34,2% (26/76) |
 | heldout D (10, measured once) | 31/45 (68,9%) | 8/10 | 8/10 | 17,6% (96/544) | 33,6% (41/122) |
 
-Agregat item recall A–E: **140/187 (74,9%)**. Count exact total: 37/50. Total
+Agregat item recall dev + A–D (set E **belum** diukur): **140/187 (74,9%)**.
+Count exact total: 37/50. Total
 exact: 45/50.
 
 ## Validasi pemulihan terhadap angka historis

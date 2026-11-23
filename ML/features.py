@@ -82,23 +82,31 @@ def build_features() -> FeatureUnion:
 
 
 def export_feature_config(vectorizer: FeatureUnion) -> dict:
-    """Ambil kosakata dan IDF tiap blok dari union yang sudah dilatih.
+    """Ambil kosakata, IDF, dan bobot tiap blok dari union yang sudah dilatih.
 
     Hasilnya siap ditulis ke JSON model::
 
-        {"word": {"vocabulary": {"mie": 0, ...}, "idf": [...]},
-         "char_wb": {"vocabulary": {" mi": 0, ...}, "idf": [...]}}
+        {"word": {"vocabulary": {"mie": 0, ...}, "idf": [...], "weight": 0.707...},
+         "char_wb": {"vocabulary": {" mi": 0, ...}, "idf": [...], "weight": 0.707...}}
 
     Nilai ``vocabulary`` sengaja dikonversi ke ``int`` Python (bukan ``int``
     numpy) agar bisa diserialisasi JSON, dan indeksnya selalu menunjuk ke posisi
     yang sama di daftar ``idf`` blok tersebut.
+
+    ``weight`` dibaca dari ``transformer_weights`` milik union (default ``1.0``
+    bila blok tidak diboboti) dan ikut diekspor supaya ekstraktor Dart bisa
+    mereproduksi skor latihan: kalikan vektor L2-normal tiap blok dengan
+    bobotnya sebelum digabung. Tanpa bobot ini, gabungan dua blok bernorma 1
+    akan bernorma akar 2.
     """
+    weights = vectorizer.transformer_weights or {}
     return {
         name: {
             "vocabulary": {
                 key: int(value) for key, value in block.vocabulary_.items()
             },
             "idf": [float(value) for value in block.idf_],
+            "weight": float(weights.get(name, 1.0)),
         }
         for name, block in vectorizer.transformer_list
     }

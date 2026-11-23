@@ -1,5 +1,9 @@
 # ML/test_features.py
+import math
+
 import numpy as np
+import pytest
+
 import features as F
 
 def test_union_has_two_named_blocks():
@@ -35,3 +39,19 @@ def test_export_feature_config_covers_both_blocks():
         for index in block["vocabulary"].values():
             assert isinstance(index, int)
             assert 0 <= index < len(block["idf"])
+
+def test_export_records_block_weights():
+    union = F.build_features().fit(["mie instan goreng", "sabun lifebuoy"])
+    config = F.export_feature_config(union)
+    assert config["word"]["weight"] == pytest.approx(1 / math.sqrt(2))
+    assert config["char_wb"]["weight"] == pytest.approx(1 / math.sqrt(2))
+
+def test_weighted_concat_matches_unit_norm():
+    """The exported weights must reproduce L2 norm 1.0 for the concatenation."""
+    union = F.build_features().fit(["mie instan goreng", "sabun lifebuoy"])
+    config = F.export_feature_config(union)
+    word = dict(union.transformer_list)["word"]
+    char = dict(union.transformer_list)["char_wb"]
+    w = word.transform(["mie instan goreng"]).toarray()[0] * config["word"]["weight"]
+    c = char.transform(["mie instan goreng"]).toarray()[0] * config["char_wb"]["weight"]
+    assert np.isclose(np.linalg.norm(np.concatenate([w, c])), 1.0, atol=1e-9)

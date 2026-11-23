@@ -218,6 +218,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
           nav: AppBottomNav(
             activeIndex: 0,
             onSelect: (int i) => navigateTab(context, i),
+            onScan: () => openScan(context),
           ),
           child: Column(
           children: [

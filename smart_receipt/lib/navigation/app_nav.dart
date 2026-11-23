@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../screens/analysis.dart';
 import 'app_route.dart';
 import '../screens/home_dashboard.dart';
+import '../screens/scan_receipt.dart';
 import '../screens/settings.dart';
 import '../screens/transaction_history.dart';
 
@@ -24,4 +25,9 @@ void navigateTab(BuildContext context, int index) {
       return;
   }
   Navigator.pushReplacement(context, appRoute(page));
+}
+
+/// Opens the scan flow.
+void openScan(BuildContext context) {
+  Navigator.push(context, appRoute(const ScanReceiptScreen()));
 }

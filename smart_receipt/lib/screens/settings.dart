@@ -43,6 +43,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           nav: AppBottomNav(
             activeIndex: 4,
             onSelect: (int i) => navigateTab(context, i),
+            onScan: () => openScan(context),
           ),
           child: Column(
           children: <Widget>[

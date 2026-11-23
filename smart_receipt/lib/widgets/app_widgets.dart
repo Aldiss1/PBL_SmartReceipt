@@ -324,15 +324,18 @@ class IconBox extends StatelessWidget {
 /// The floating bottom navigation shared by the main tabs.
 ///
 /// [activeIndex] maps: 0 Beranda, 1 Riwayat, 3 Analisis, 4 Pengaturan.
+/// Index 2 is the central Scan button handled by [onScan].
 class AppBottomNav extends StatelessWidget {
   const AppBottomNav({
     super.key,
     required this.activeIndex,
     required this.onSelect,
+    required this.onScan,
   });
 
   final int activeIndex;
   final ValueChanged<int> onSelect;
+  final VoidCallback onScan;
 
   static const double _padTop = 10;
   static const double _bodyHeight = 84;
@@ -399,6 +402,9 @@ class AppBottomNav extends StatelessWidget {
                       ),
                     ),
                     Expanded(
+                      child: _NavItem(label: 'Scan', onTap: onScan),
+                    ),
+                    Expanded(
                       child: _NavItem(
                         icon: Icons.bar_chart,
                         label: 'Analisis',
@@ -418,6 +424,7 @@ class AppBottomNav extends StatelessWidget {
                 ),
               ),
             ),
+            Positioned(top: 0, child: _ScanButton(onTap: onScan)),
           ],
         ),
       ),
@@ -486,6 +493,49 @@ class _NavItem extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ScanButton extends StatelessWidget {
+  const _ScanButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 56,
+        height: 56,
+        decoration: BoxDecoration(
+          color: AppColors.card,
+          shape: BoxShape.circle,
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: AppColors.buttonBg.withValues(alpha: 0.18),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Center(
+          child: Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: AppColors.buttonBg,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.photo_camera_outlined,
+              size: 24,
+              color: AppColors.onButton,
+            ),
+          ),
+        ),
       ),
     );
   }

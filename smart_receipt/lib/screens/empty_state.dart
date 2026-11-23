@@ -114,6 +114,7 @@ class EmptyStateScreen extends StatelessWidget {
           nav: AppBottomNav(
             activeIndex: 1,
             onSelect: (int i) => navigateTab(context, i),
+            onScan: () => openScan(context),
           ),
           child: Column(
           children: <Widget>[

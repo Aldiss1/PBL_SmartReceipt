@@ -17,10 +17,15 @@ class ParsedReceipt {
     this.source = 'teks',
     List<String>? rowDump,
     List<String>? warnings,
+    List<String>? candidateSources,
+    List<int>? candidateScores,
+    this.rejectedWithoutNumbers = 0,
   })  : itemsTotal = itemsTotal ??
             items.fold<int>(0, (int sum, ParsedItem i) => sum + i.subtotal),
         rowDump = rowDump ?? const <String>[],
-        warnings = warnings ?? const <String>[];
+        warnings = warnings ?? const <String>[],
+        candidateSources = candidateSources ?? <String>[],
+        candidateScores = candidateScores ?? <int>[];
 
   /// Merchant name.
   final String store;
@@ -61,6 +66,25 @@ class ParsedReceipt {
 
   /// Non-fatal problems worth surfacing to the user.
   final List<String> warnings;
+
+  /// Diagnostics: the reconstruction source of every candidate built this
+  /// parse, in the same order as [candidateScores]. Filled only on the
+  /// winning [ParsedReceipt]; empty on non-winners and on results built
+  /// outside [ReceiptParser.parse].
+  final List<String> candidateSources;
+
+  /// Diagnostics: `ReceiptParser.scoreOf` of every candidate built this
+  /// parse, index-aligned with [candidateSources].
+  final List<int> candidateScores;
+
+  /// Diagnostics: how many OCR lines this reconstruction's item scan rejected
+  /// solely because the line had a plausible name but no number
+  /// (`parts.numbers.isEmpty` in `_readItem`).
+  ///
+  /// The counter is reset at the start of every candidate's row pass and
+  /// reported from the winning candidate, so the value is a deterministic
+  /// function of the [OcrRawResult].
+  final int rejectedWithoutNumbers;
 
   /// `total - itemsTotal`. Zero when the items add up to the printed total;
   /// negative for discounts, positive when the parser missed something.
@@ -169,6 +193,16 @@ class _ItemDraft {
 ///      whose sum matches `total + discounts`. This is what stops a price from
 ///      being attached to the wrong item.
 class ReceiptParser {
+  // ---------------------------------------------------------------------------
+  // Diagnostics counter
+  // ---------------------------------------------------------------------------
+
+  /// Lines rejected by [_readItem] for `numbers.isEmpty` during the current
+  /// candidate's row pass. Reset at the start of every [_parseRows] call and
+  /// frozen into that candidate's [ParsedReceipt.rejectedWithoutNumbers], so
+  /// the winning candidate reports its own deterministic count.
+  int _rejectedWithoutNumbers = 0;
+
   // ---------------------------------------------------------------------------
   // Vocabulary
   // ---------------------------------------------------------------------------
@@ -432,7 +466,12 @@ class ReceiptParser {
       // the receipt's table layout.
       return b.source == 'geometri' ? 1 : -1;
     });
-    return candidates.first;
+    // Read-only diagnostics: describe every candidate on the winner. This must
+    // not influence selection — it only observes.
+    final ParsedReceipt best = candidates.first
+      ..candidateSources.addAll(<String>[for (final ParsedReceipt c in candidates) c.source])
+      ..candidateScores.addAll(<int>[for (final ParsedReceipt c in candidates) scoreOf(c)]);
+    return best;
   }
 
   /// True when the parsed items account for the printed total.
@@ -496,6 +535,10 @@ class ReceiptParser {
   }
 
   ParsedReceipt _parseRows(List<_Row> rows, OcrRawResult raw, String source) {
+    // Determinism rule: the counter is per candidate pass. It is reset here,
+    // incremented in [_readItem], and frozen into this candidate's result, so
+    // the value reported by the winner is a pure function of the raw OCR.
+    _rejectedWithoutNumbers = 0;
     rows = _pairSummaryLabels(rows);
     final String store = _extractStore(rows);
     final DateTime? date = _extractDate(raw.fullText);
@@ -629,6 +672,7 @@ class ReceiptParser {
       source: source,
       rowDump: rowDump,
       warnings: warnings,
+      rejectedWithoutNumbers: _rejectedWithoutNumbers,
     );
   }
 
@@ -1774,7 +1818,13 @@ class ReceiptParser {
 
   _ItemDraft? _readItem(_Row row, int rowIndex) {
     final _RowParts parts = _splitRow(row);
-    if (parts.numbers.isEmpty || parts.name.isEmpty) {
+    if (parts.numbers.isEmpty) {
+      // Diagnostics only: this line had (potentially) a name but no number,
+      // so it cannot be a price line. Counted for the current candidate.
+      _rejectedWithoutNumbers++;
+      return null;
+    }
+    if (parts.name.isEmpty) {
       return null;
     }
     if (_noiseWords.hasMatch(parts.name) || _isBareSummaryLabel(parts.name)) {

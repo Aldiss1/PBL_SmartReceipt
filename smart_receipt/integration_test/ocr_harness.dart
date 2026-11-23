@@ -164,6 +164,9 @@ Future<void> runReceiptSet(
   total      : ${p.total} / $wantTotal ${totalOk ? 'OK' : 'MISMATCH'}'
   subtotal   : ${p.itemsTotal}  discount ${p.discountTotal}  tax ${p.taxTotal}
   source     : ${p.source}   raw lines ${scan.raw.lineCount}
+  candidates : ${p.candidateSources.join(', ')}
+  scores     : ${p.candidateScores.join(', ')}
+  rejected   : ${p.rejectedWithoutNumbers} baris tanpa angka
   photo      : $photo
   parsed     : ${got.map((String n) => '"$n"').join(', ')}
   missing    : ${expected.where((String e) => !got.any((String g) => _normalize(g).contains(_normalize(e)))).toList()}

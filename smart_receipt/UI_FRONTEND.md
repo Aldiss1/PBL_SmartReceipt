@@ -362,7 +362,7 @@ Data berasal dari `ReceiptProvider` (`recentReceipts(3)`, `totalThisMonth`, `mon
 ### 7.5 Klasifikasi (`category_classification.dart`)
 
 - `_StoreSummary` — kartu toko + tanggal + metode bayar.
-- `_ModelCard` — status model: TF-IDF + Naive Bayes aktif, atau fallback lexicon. Berisi `_ModelStatus` bergaris status hijau/amber.
+- `_ModelCard` — status model: regresi logistik (softmax) atas TF-IDF word + char_wb aktif, atau fallback lexicon. Berisi `_ModelStatus` bergaris status hijau/amber.
 - `_ReviewNotice` — muncul jika ada item yang perlu dikonfirmasi.
 - `_ClassifyingCard` — state loading model.
 - `_PredictionCard` — per item: ikon kategori, nama, `CategoryChip`, label confidence, `LinearProgressIndicator` berwarna kategori, dan persentase.

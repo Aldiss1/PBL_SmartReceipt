@@ -50,7 +50,8 @@ bool sameDay(DateTime a, DateTime b) => dayOnly(a) == dayOnly(b);
 String formatDateTime(DateTime d) =>
     '${formatDate(d)} • ${_two(d.hour)}:${_two(d.minute)}';
 
-/// A product category used by the TF-IDF + Naive Bayes classifier.
+/// A product category used by the on-device classifier: logistic regression
+/// (softmax) over a word + char_wb TF-IDF union, reached via `ItemClassifier`.
 class Category {
   const Category({required this.name, required this.icon, required this.color});
 

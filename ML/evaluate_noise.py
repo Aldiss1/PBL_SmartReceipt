@@ -7,8 +7,8 @@ seperti di notebook.
 
 Contoh:
   python evaluate_noise.py \
-      --model model_kategori_produk.joblib \
-      --dataset-json model_kategori_produk.json
+      --model model_kategori_linear.joblib \
+      --dataset-json model_kategori_linear.json
 """
 from __future__ import annotations
 
@@ -76,7 +76,10 @@ def main() -> None:
         "--dataset-json",
         type=Path,
         default=None,
-        help="Model JSON; bila ada, dipakai untuk melaporkan margin review.",
+        help=(
+            "Model JSON; bila ada, dipakai untuk melaporkan cakupan ambang "
+            "review (probabilitas top-1)."
+        ),
     )
     parser.add_argument("--rules", type=Path, default=None)
     args = parser.parse_args()
@@ -90,11 +93,11 @@ def main() -> None:
     _train, _val, test = T.split_dataset(df, pre)
     train_raw = df[df["split"] == "train"]
 
-    review_margin = None
+    review_threshold = None
     if args.dataset_json and args.dataset_json.exists():
-        review_margin = json.loads(
+        review_threshold = json.loads(
             args.dataset_json.read_text(encoding="utf-8")
-        ).get("review_margin")
+        ).get("review_threshold")
 
     def predict(frame: pd.DataFrame):
         texts = frame["receipt_text"].map(pre.normalize)
@@ -116,17 +119,14 @@ def main() -> None:
             f"{name}: n={len(labels)}, accuracy={accuracy_score(labels, pred):.3f}, "
             f"macro_f1={f1_score(labels, pred, average='macro'):.3f}"
         )
-        if review_margin is not None:
-            scores = model.predict_log_proba(texts)
-            import numpy as np
-
-            ordered = np.sort(scores, axis=1)
-            margins = ordered[:, -1] - ordered[:, -2]
-            accepted = margins >= review_margin
+        if review_threshold is not None:
+            confidence = model.predict_proba(texts).max(axis=1)
+            accepted = confidence >= review_threshold
             if accepted.any():
                 correct = (pred == labels.to_numpy())
                 print(
-                    f"    review margin {review_margin}: coverage={accepted.mean():.1%}, "
+                    f"    review threshold {review_threshold}: "
+                    f"coverage={accepted.mean():.1%}, "
                     f"accuracy_diterima={correct[accepted].mean():.1%}"
                 )
 

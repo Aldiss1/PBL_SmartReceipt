@@ -39,11 +39,12 @@ from preprocessing import PREPROCESSING_VERSION, TextPreprocessor
 SEED = 42
 
 #: Konfigurasi pengklasifikasi terpilih. `C` berasal dari grid Task 3
-#: (`compare_models.py --c-grid`, C ∈ {0.5, 1, 2, 4, 8}): nilai dengan
-#: `real_acc_9` tertinggi yang tidak menurunkan `synthetic_acc_15` lebih dari
-#: 0,01 terhadap baseline Naive Bayes (0,721). Ubah di sini agar CLI dan
-#: notebook memakai konfigurasi yang sama.
-DEFAULT_PARAMS: dict = {"C": 0.5, "max_iter": 3000}
+#: (`compare_models.py --c-grid`, C ∈ {0.5, 1, 2, 4, 8}) yang dipilih lewat
+#: 3-fold StratifiedKFold atas `real_struk_train.csv` — bukan dari set uji.
+#: Syaratnya: `synthetic_acc_15` tidak turun lebih dari 0,01 di bawah baseline
+#: Naive Bayes (0,721), lalu ambil rata-rata akurasi CV struk asli tertinggi.
+#: Ubah di sini agar CLI dan notebook memakai konfigurasi yang sama.
+DEFAULT_PARAMS: dict = {"C": 1.0, "max_iter": 3000}
 
 #: Jumlah salinan ber-noise per baris latih. Augmentasi hanya untuk training.
 DEFAULT_NOISE_COPIES = 6
@@ -267,7 +268,10 @@ def build_nb_model() -> Pipeline:
     )
 
 
-def build_lr_char_model() -> Pipeline:
+def build_lr_char_model(
+    C: float = DEFAULT_PARAMS["C"],
+    max_iter: int = DEFAULT_PARAMS["max_iter"],
+) -> Pipeline:
     """LR di atas `char_wb` saja — pembanding, bukan konfigurasi produksi.
 
     Memisahkan sumbangan fitur union dari sumbangan pengklasifikasi: bila
@@ -287,11 +291,7 @@ def build_lr_char_model() -> Pipeline:
             ),
             (
                 "clf",
-                LogisticRegression(
-                    C=DEFAULT_PARAMS["C"],
-                    max_iter=DEFAULT_PARAMS["max_iter"],
-                    solver="lbfgs",
-                ),
+                LogisticRegression(C=C, max_iter=max_iter, solver="lbfgs"),
             ),
         ]
     )
@@ -304,6 +304,68 @@ MODEL_VARIANTS: dict[str, Callable[[], Pipeline]] = {
     "lr_char": build_lr_char_model,
     "lr_union": build_model,
 }
+
+
+def real_training_parts(
+    real_train: pd.DataFrame | None,
+    preprocessor: TextPreprocessor,
+    copies: int,
+    seed: int,
+) -> list[pd.DataFrame]:
+    """Baris struk asli untuk latihan: versi bersih + salinan ber-noise.
+
+    Teks struk asli sudah mengandung singkatan kasir, tetapi keluarannya di
+    aplikasi tetap melewati OCR yang bisa salah baca. Menambahkan salinan
+    ber-noise membuat model tidak hanya menghafal ejaan struk latihan.
+
+    Publik karena `compare_models.py` memakainya untuk lipatan CV: resep tiap
+    lipatan harus persis resep produksi, jadi tidak boleh ada salinan logika.
+    """
+    if real_train is None or not len(real_train):
+        return []
+    parts = [prepare(real_train, preprocessor)]
+    if copies > 0:
+        parts.append(augment(real_train, preprocessor, n_noisy=copies, seed=seed + 4))
+    return parts
+
+
+def base_training_frame(
+    train: pd.DataFrame,
+    catalog: pd.DataFrame | None,
+    preprocessor: TextPreprocessor,
+    held_out_products: set[str] | None = None,
+    n_noisy: int = DEFAULT_NOISE_COPIES,
+    seed: int = 1,
+) -> pd.DataFrame:
+    """Bagian frame latih yang tidak berubah antar lipatan CV.
+
+    Isinya: data sintetis ber-noise + baris katalog yang produknya bukan
+    held-out. Dipisahkan dari `training_frame` supaya `compare_models.py` bisa
+    menghitung augmentasi sekali dan hanya mengganti baris struk asli per
+    lipatan — tanpa mengubah resep.
+    """
+    parts = [augment(train, preprocessor, n_noisy=n_noisy, seed=seed)]
+    if catalog is not None and len(catalog):
+        catalog_prepared = prepare(catalog, preprocessor)
+        parts.append(exclude_products(catalog_prepared, held_out_products or set()))
+    return pd.concat(parts, ignore_index=True)
+
+
+def training_frame(
+    base: pd.DataFrame,
+    real_train: pd.DataFrame | None,
+    preprocessor: TextPreprocessor,
+    real_noise_copies: int = DEFAULT_REAL_NOISE_COPIES,
+    seed: int = 1,
+) -> pd.DataFrame:
+    """`base_training_frame` + baris struk asli (bersih dan ber-noise).
+
+    Satu-satunya tempat komposisi frame latih didefinisikan, sehingga model
+    evaluasi, model produksi, dan lipatan CV tidak bisa menyimpang resepnya.
+    """
+    parts = [base]
+    parts.extend(real_training_parts(real_train, preprocessor, real_noise_copies, seed))
+    return pd.concat(parts, ignore_index=True)
 
 
 def fit_eval_model(
@@ -330,36 +392,17 @@ def fit_eval_model(
     `build_model(**params)` seperti biasa.
     """
     params = {**DEFAULT_PARAMS, **(params or {})}
-    parts = [augment(train, preprocessor, n_noisy=n_noisy, seed=seed)]
-    parts.extend(
-        _real_training_parts(real_train, preprocessor, real_noise_copies, seed)
+    base = base_training_frame(
+        train,
+        catalog,
+        preprocessor,
+        held_out_products=held_out_products,
+        n_noisy=n_noisy,
+        seed=seed,
     )
-    if catalog is not None and len(catalog):
-        catalog_prepared = prepare(catalog, preprocessor)
-        parts.append(exclude_products(catalog_prepared, held_out_products or set()))
-    training = pd.concat(parts, ignore_index=True)
+    training = training_frame(base, real_train, preprocessor, real_noise_copies, seed)
     model = model_factory() if model_factory is not None else build_model(**params)
     return model.fit(training["text"], training["kategori"])
-
-
-def _real_training_parts(
-    real_train: pd.DataFrame | None,
-    preprocessor: TextPreprocessor,
-    copies: int,
-    seed: int,
-) -> list[pd.DataFrame]:
-    """Baris struk asli untuk latihan: versi bersih + salinan ber-noise.
-
-    Teks struk asli sudah mengandung singkatan kasir, tetapi keluarannya di
-    aplikasi tetap melewati OCR yang bisa salah baca. Menambahkan salinan
-    ber-noise membuat model tidak hanya menghafal ejaan struk latihan.
-    """
-    if real_train is None or not len(real_train):
-        return []
-    parts = [prepare(real_train, preprocessor)]
-    if copies > 0:
-        parts.append(augment(real_train, preprocessor, n_noisy=copies, seed=seed + 4))
-    return parts
 
 
 def fit_production_model(
@@ -385,14 +428,15 @@ def fit_production_model(
         leaked = set(train_final["nama_produk"]) & test_products
         assert not leaked, f"produk uji bocor ke data latih: {sorted(leaked)[:5]}"
 
-    parts = [augment(train_final, preprocessor, n_noisy=n_noisy, seed=seed)]
-    parts.extend(
-        _real_training_parts(real_train, preprocessor, real_noise_copies, seed)
+    base = base_training_frame(
+        train_final,
+        catalog,
+        preprocessor,
+        held_out_products=test_products,
+        n_noisy=n_noisy,
+        seed=seed,
     )
-    if catalog is not None and len(catalog):
-        catalog_prepared = prepare(catalog, preprocessor)
-        parts.append(exclude_products(catalog_prepared, test_products))
-    training = pd.concat(parts, ignore_index=True)
+    training = training_frame(base, real_train, preprocessor, real_noise_copies, seed)
     model = build_model(**params).fit(training["text"], training["kategori"])
     return model, training
 

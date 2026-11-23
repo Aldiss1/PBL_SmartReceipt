@@ -18,12 +18,26 @@ Usage (dari direktori `ML/`):
         --real-train real_struk_train.csv \
         --real-test real_struk_indonesia.csv
 
-    # grid C untuk lr_union
+    # pilih C lewat cross-validation pada real_struk_train.csv, lalu bandingkan
     .venv/bin/python compare_models.py ... --c-grid
 
-Metrik hanya diukur pada test sintetis (`split == "test"`) dan `--real-test`;
-tidak ada baris uji yang masuk pelatihan (lihat `training.split_dataset` dan
-`training.fit_eval_model`).
+Aturan pemilihan `C` (`--c-grid`, default `--select-on-cv`)
+----------------------------------------------------------
+`real_struk_indonesia.csv` adalah **set uji**. Memilih `C` berdasarkan
+akurasinya akan membuat angka itu tidak lagi held-out. Karena itu `C` dipilih
+dengan cross-validation atas `real_struk_train.csv` saja, memakai resep yang
+persis sama dengan produksi (fitur union, data sintetis ber-noise, dan baris
+struk asli lipatan latih dengan augmentasi noise yang sama). Set uji baru
+disentuh setelah `C` terpilih, sekali, untuk tabel perbandingan akhir.
+
+Filter sekunder tetap berlaku: `C` hanya layak bila `synthetic_acc_15` pada
+split uji sintetis tidak turun lebih dari 0,01 di bawah baseline Naive Bayes
+yang digantikan (0,721 -> lantai 0,711). Di antara `C` yang lolos, dipilih
+rata-rata akurasi CV tertinggi.
+
+`--select-on-test` mempertahankan perilaku lama (memilih `C` langsung dari
+`real_acc_9` pada set uji). **Jangan dipakai untuk angka laporan** — flag ini
+hanya untuk mereproduksi hasil Task 3 versi awal.
 """
 
 from __future__ import annotations
@@ -34,8 +48,10 @@ import time
 from functools import partial
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
+from sklearn.model_selection import StratifiedKFold, train_test_split
 
 import training as T
 from preprocessing import TextPreprocessor
@@ -49,9 +65,11 @@ BASELINE_PATH = HERE / "baseline_metrics.json"
 #: Nilai `C` yang diuji pada `--c-grid` (Task 3 Step 7).
 C_GRID: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0, 8.0)
 
-#: Batas penurunan `synthetic_acc_15` yang masih boleh ditukar dengan kenaikan
-#: `real_acc_9` saat memilih `C`.
+#: Batas penurunan `synthetic_acc_15` terhadap baseline saat memilih `C`.
 SYNTHETIC_DROP_TOLERANCE = 0.01
+
+#: Benih lipatan CV. Dipatok agar pemilihan `C` dapat direproduksi.
+CV_SEED = 42
 
 METRIC_KEYS = (
     "synthetic_acc_15",
@@ -60,6 +78,14 @@ METRIC_KEYS = (
     "real_acc_15",
     "real_acc_9",
     "real_macro_f1_9",
+)
+
+GRID_COLUMNS = (
+    "C",
+    "cv_real_acc_mean",
+    "cv_real_acc_std",
+    "synthetic_acc_15",
+    "synthetic_acc_9",
 )
 
 
@@ -103,11 +129,123 @@ def evaluate(model, synthetic_test: pd.DataFrame, real_test: pd.DataFrame | None
     return row
 
 
-def print_table(rows: list[dict]) -> None:
+def fit_on_frame(
+    factory,
+    base: pd.DataFrame,
+    real_train: pd.DataFrame | None,
+    preprocessor: TextPreprocessor,
+    real_noise_copies: int,
+    seed: int = 1,
+):
+    """Latih `factory()` pada frame latih produksi + baris struk asli tertentu.
+
+    `base` adalah keluaran `training.base_training_frame` (sintetis ber-noise +
+    katalog). Komposisi akhirnya memakai `training.training_frame`, jadi resep
+    lipatan CV tidak bisa menyimpang dari resep produksi.
+    """
+    frame = T.training_frame(base, real_train, preprocessor, real_noise_copies, seed)
+    return factory().fit(frame["text"], frame["kategori"])
+
+
+def make_cv_splits(
+    labels: pd.Series, seed: int = CV_SEED
+) -> tuple[list[tuple[np.ndarray, np.ndarray]], str]:
+    """Lipatan CV atas baris struk asli, beserta deskripsinya.
+
+    Tangga yang dipakai:
+
+    1. 3 lipatan StratifiedKFold bila setiap kelas punya >= 3 anggota;
+    2. 2 lipatan bila ada kelas dengan 2 anggota;
+    3. bila ada kelas dengan 1 anggota, kelas itu tidak bisa dilipat sama
+       sekali (scikit-learn menolak stratifikasi kelas beranggota 1). Kelas
+       tersebut dikeluarkan dari **penilaian** — tetapi barisnya tetap ikut
+       setiap lipatan latih — lalu tangga diulang pada sisa kelas;
+    4. bila tetap mustahil, satu holdout 25% non-stratified.
+
+    Mengembalikan indeks posisional terhadap `labels` (0..n-1), sehingga
+    pemanggil bisa mengambil baris dari frame aslinya.
+    """
+    labels = labels.reset_index(drop=True)
+    positions = np.arange(len(labels))
+    counts = labels.value_counts()
+
+    dropped: list[str] = []
+    eval_mask = np.ones(len(labels), dtype=bool)
+    if int(counts.min()) < 2:
+        keep = set(counts[counts >= 2].index)
+        dropped = sorted(set(counts.index) - keep)
+        eval_mask = labels.isin(keep).to_numpy()
+    eval_positions = positions[eval_mask]
+    eval_labels = labels.to_numpy()[eval_mask]
+    eval_counts = pd.Series(eval_labels).value_counts()
+
+    if len(eval_counts) and int(eval_counts.min()) >= 3:
+        splitter = StratifiedKFold(n_splits=3, shuffle=True, random_state=seed)
+        pairs = list(splitter.split(eval_positions, eval_labels))
+        description = "3-fold StratifiedKFold"
+    elif len(eval_counts) and int(eval_counts.min()) >= 2:
+        splitter = StratifiedKFold(n_splits=2, shuffle=True, random_state=seed)
+        pairs = list(splitter.split(eval_positions, eval_labels))
+        description = "2-fold StratifiedKFold"
+    else:
+        _, holdout = train_test_split(
+            eval_positions, test_size=0.25, random_state=seed
+        )
+        pairs = [holdout]
+        description = "holdout 25% non-stratified"
+
+    splits: list[tuple[np.ndarray, np.ndarray]] = []
+    for _, held in pairs:
+        test_positions = eval_positions[held]
+        in_test = np.zeros(len(labels), dtype=bool)
+        in_test[test_positions] = True
+        splits.append((positions[~in_test], test_positions))
+
+    if dropped:
+        description += (
+            f"; kelas {dropped} ({int(counts[dropped].sum())} baris) tidak dinilai "
+            "karena anggotanya < 2, tetapi tetap ikut latih di setiap lipatan"
+        )
+    return splits, description
+
+
+def cv_real_accuracy(
+    factory,
+    base: pd.DataFrame,
+    real_train: pd.DataFrame,
+    splits: list[tuple[np.ndarray, np.ndarray]],
+    preprocessor: TextPreprocessor,
+    real_noise_copies: int,
+    seed: int = 1,
+) -> tuple[float, float, list[float]]:
+    """Akurasi 9 kategori pada baris struk asli yang ditahan tiap lipatan."""
+    scores: list[float] = []
+    for train_positions, test_positions in splits:
+        fold_real = real_train.iloc[train_positions].reset_index(drop=True)
+        model = fit_on_frame(
+            factory, base, fold_real, preprocessor, real_noise_copies, seed
+        )
+        held = T.prepare(real_train.iloc[test_positions], preprocessor)
+        predicted = model.predict(held["text"])
+        scores.append(
+            float(
+                accuracy_score(
+                    T.to_app_categories(held["kategori"]),
+                    T.to_app_categories(predicted),
+                )
+            )
+        )
+    return float(np.mean(scores)), float(np.std(scores)), scores
+
+
+def print_table(rows: list[dict], columns: tuple[str, ...] | None = None) -> None:
     frame = pd.DataFrame(rows)
-    columns = ["variant", *[key for key in METRIC_KEYS if key in frame.columns]]
+    if columns is None:
+        columns = tuple(
+            ["variant", *[key for key in METRIC_KEYS if key in frame.columns]]
+        )
     print()
-    print(frame[columns].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+    print(frame[list(columns)].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
 
 
 def print_baseline_deltas(rows: list[dict]) -> None:
@@ -123,6 +261,71 @@ def print_baseline_deltas(rows: list[dict]) -> None:
             if key in row and key in baseline
         ]
         print(f"  {row['variant']:<18} " + ", ".join(deltas))
+
+
+def synthetic_floor() -> float:
+    """Lantai `synthetic_acc_15`: baseline dikurangi toleransi penurunan."""
+    anchor = None
+    if BASELINE_PATH.exists():
+        baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+        anchor = baseline.get("synthetic_acc_15")
+    if anchor is None:
+        raise SystemExit(
+            f"{BASELINE_PATH.name} tidak memuat synthetic_acc_15; "
+            "lantai filter sintetis tidak bisa ditentukan"
+        )
+    return float(anchor) - SYNTHETIC_DROP_TOLERANCE
+
+
+def select_c(grid_rows: list[dict]) -> dict:
+    """Pilih C: lolos lantai sintetis, lalu akurasi CV struk asli tertinggi."""
+    floor = synthetic_floor()
+    eligible = [row for row in grid_rows if row["synthetic_acc_15"] >= floor]
+    if not eligible:
+        raise SystemExit(
+            f"tidak ada C yang menjaga synthetic_acc_15 >= {floor:.3f}; "
+            "periksa ulang grid sebelum memilih"
+        )
+    chosen = max(
+        eligible,
+        key=lambda row: (row["cv_real_acc_mean"], row["synthetic_acc_15"], row["C"]),
+    )
+    print(
+        f"\n[grid] lantai synthetic_acc_15 = {floor:.3f} "
+        f"(baseline - {SYNTHETIC_DROP_TOLERANCE:g})"
+    )
+    print(
+        "[grid] lolos lantai: "
+        + ", ".join(f"C={row['C']:g}" for row in eligible)
+    )
+    print(
+        f"[grid] C terpilih = {chosen['C']:g} "
+        f"(cv_real_acc_mean={chosen['cv_real_acc_mean']:.3f} "
+        f"+/- {chosen['cv_real_acc_std']:.3f}, "
+        f"synthetic_acc_15={chosen['synthetic_acc_15']:.3f})"
+    )
+    return chosen
+
+
+def select_c_on_test(grid_rows: list[dict]) -> dict:
+    """Perilaku lama: pilih C dari `real_acc_9` set uji. BUKAN untuk laporan."""
+    floor = synthetic_floor()
+    eligible = [
+        row
+        for row in grid_rows
+        if row["synthetic_acc_15"] >= floor and "real_acc_9" in row
+    ]
+    if not eligible:
+        raise SystemExit("tidak ada C yang bisa dipilih pada set uji")
+    chosen = max(eligible, key=lambda row: (row["real_acc_9"], row["C"]))
+    print(
+        "\n[grid] PERINGATAN: C dipilih dari real_acc_9 pada set uji "
+        "(--select-on-test). Angka ini tidak sah untuk laporan."
+    )
+    print(
+        f"[grid] C terpilih = {chosen['C']:g} (real_acc_9={chosen['real_acc_9']:.3f})"
+    )
+    return chosen
 
 
 def report_gate(rows: list[dict]) -> bool:
@@ -142,38 +345,39 @@ def report_gate(rows: list[dict]) -> bool:
     return passed
 
 
-def select_c(grid_rows: list[dict]) -> dict:
-    """Pilih C dengan real_acc_9 tertinggi yang tidak menjatuhkan sintetis.
-
-    Ambang penurunan `synthetic_acc_15` diukur terhadap model yang digantikan
-    (`baseline_metrics.json`, Naive Bayes lama): aturannya adalah "jangan
-    menukar lebih dari 0,01 akurasi sintetis untuk akurasi struk asli".
-    Bila baseline tidak ada, acuannya nilai terbaik di grid.
-    """
-    anchor = max(row["synthetic_acc_15"] for row in grid_rows)
-    anchor_label = "nilai terbaik di grid"
-    if BASELINE_PATH.exists():
-        baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-        if "synthetic_acc_15" in baseline:
-            anchor = float(baseline["synthetic_acc_15"])
-            anchor_label = "baseline nb_char"
-    floor = anchor - SYNTHETIC_DROP_TOLERANCE
-    eligible = [row for row in grid_rows if row["synthetic_acc_15"] >= floor]
-    chosen = max(eligible, key=lambda row: (row["real_acc_9"], row["C"]))
-    print(
-        f"\n[grid] acuan synthetic_acc_15 = {anchor:.3f} ({anchor_label}); "
-        f"batas bawah = {floor:.3f}"
-    )
-    print(
-        "[grid] memenuhi batas: "
-        + ", ".join(f"C={row['C']:g}" for row in eligible)
-    )
-    print(
-        f"[grid] C terpilih = {chosen['C']:g} "
-        f"(real_acc_9={chosen['real_acc_9']:.3f}, "
-        f"synthetic_acc_15={chosen['synthetic_acc_15']:.3f})"
-    )
-    return chosen
+def run_comparison(
+    variants: list[tuple[str, object]],
+    train: pd.DataFrame,
+    catalog: pd.DataFrame | None,
+    preprocessor: TextPreprocessor,
+    held_out: set[str],
+    synthetic_test: pd.DataFrame,
+    real_test: pd.DataFrame | None,
+    real_train: pd.DataFrame | None,
+    args,
+) -> list[dict]:
+    """Latih setiap varian dengan resep produksi lalu ukur metriknya."""
+    rows: list[dict] = []
+    for label, factory in variants:
+        started = time.perf_counter()
+        model = T.fit_eval_model(
+            train,
+            catalog,
+            preprocessor,
+            held_out_products=held_out,
+            n_noisy=args.noise_copies,
+            seed=1,
+            real_train=real_train,
+            real_noise_copies=args.real_noise_copies,
+            model_factory=factory,
+        )
+        row = {"variant": label, **evaluate(model, synthetic_test, real_test)}
+        rows.append(row)
+        print(
+            f"  selesai {label} dalam {time.perf_counter() - started:.1f} detik",
+            flush=True,
+        )
+    return rows
 
 
 def main() -> None:
@@ -199,7 +403,27 @@ def main() -> None:
         action="store_true",
         help=(
             "Alih-alih tabel tiga varian, latih lr_union untuk C di "
-            f"{list(C_GRID)} dan pilih C terbaik."
+            f"{list(C_GRID)}, pilih C, lalu tulis tabel perbandingan akhir."
+        ),
+    )
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--select-on-cv",
+        dest="select_on_cv",
+        action="store_true",
+        default=True,
+        help=(
+            "Pilih C dengan cross-validation pada --real-train (default). "
+            "Set uji tidak dibaca sampai C terpilih."
+        ),
+    )
+    selection.add_argument(
+        "--select-on-test",
+        dest="select_on_cv",
+        action="store_false",
+        help=(
+            "Pilih C dari real_acc_9 pada --real-test. Hanya untuk mereproduksi "
+            "perilaku lama; JANGAN dipakai untuk angka laporan."
         ),
     )
     parser.add_argument(
@@ -207,12 +431,20 @@ def main() -> None:
         type=Path,
         default=None,
         help=(
-            "Path CSV hasil (default: hasil_perbandingan_model.csv, atau "
-            "hasil_grid_C.csv saat --c-grid)"
+            "Path CSV tabel perbandingan (default: hasil_perbandingan_model.csv)"
         ),
     )
+    parser.add_argument(
+        "--grid-output",
+        type=Path,
+        default=None,
+        help="Path CSV tabel grid CV (default: hasil_grid_C.csv)",
+    )
     args = parser.parse_args()
-    output = args.output or (GRID_CSV_PATH if args.c_grid else CSV_PATH)
+    output = args.output or CSV_PATH
+    grid_output = args.grid_output or GRID_CSV_PATH
+    if not args.c_grid and not args.select_on_cv:
+        parser.error("--select-on-test hanya berlaku bersama --c-grid")
 
     preprocessor = TextPreprocessor(args.rules)
     base = load_csv(args.base, preprocessor)
@@ -227,17 +459,31 @@ def main() -> None:
         if real_train_frames
         else None
     )
+
+    def load_real_test() -> pd.DataFrame | None:
+        """Muat set uji struk asli, dengan penjaga kebocoran train/test.
+
+        Dipanggil malas: saat `--c-grid --select-on-cv`, file uji tidak dibaca
+        sama sekali sampai `C` terpilih.
+        """
+        if args.real_test is None:
+            return None
+        frame = T.prepare(load_csv(args.real_test, preprocessor), preprocessor)
+        if real_train is not None:
+            shared = set(real_train["receipt_text"]) & set(frame["receipt_text"])
+            assert not shared, (
+                f"{len(shared)} teks muncul di --real-train dan --real-test, "
+                f"mis. {sorted(shared)[:3]}"
+            )
+        return frame
+
+    # Mode yang memilih C dari set uji memang butuh set uji sejak awal; mode CV
+    # sengaja menundanya sampai pemilihan selesai.
     real_test = (
-        T.prepare(load_csv(args.real_test, preprocessor), preprocessor)
-        if args.real_test
+        load_real_test()
+        if not (args.c_grid and args.select_on_cv)
         else None
     )
-    if real_train is not None and real_test is not None:
-        shared = set(real_train["receipt_text"]) & set(real_test["receipt_text"])
-        assert not shared, (
-            f"{len(shared)} teks muncul di --real-train dan --real-test, "
-            f"mis. {sorted(shared)[:3]}"
-        )
 
     held_out: set[str] = set()
     for frame in (validation, test):
@@ -247,50 +493,149 @@ def main() -> None:
     print(
         f"train={len(train)}, val={len(validation)}, test sintetis={len(test)}, "
         f"real-train={0 if real_train is None else len(real_train)}, "
-        f"real-test={0 if real_test is None else len(real_test)}"
+        f"real-test="
+        + (f"{len(real_test)}" if real_test is not None else
+           ("ditunda" if args.real_test is not None else "0"))
     )
 
-    if args.c_grid:
-        variants = [
-            (f"lr_union(C={C:g})", partial(T.build_model, C=C), C) for C in C_GRID
-        ]
-    else:
-        variants = [(name, factory, None) for name, factory in T.MODEL_VARIANTS.items()]
-
-    rows: list[dict] = []
     started = time.perf_counter()
-    for label, factory, C in variants:
-        variant_started = time.perf_counter()
-        model = T.fit_eval_model(
+
+    if not args.c_grid:
+        variants = [(name, factory) for name, factory in T.MODEL_VARIANTS.items()]
+        rows = run_comparison(
+            variants,
+            train,
+            catalog,
+            preprocessor,
+            held_out,
+            test,
+            real_test,
+            real_train,
+            args,
+        )
+        print_table(rows)
+        print_baseline_deltas(rows)
+        report_gate(rows)
+        pd.DataFrame(rows).to_csv(output, index=False)
+        print(f"\nTabel ditulis ke {output}")
+    else:
+        if real_train is None:
+            raise SystemExit("--c-grid memerlukan --real-train untuk CV")
+        if args.select_on_cv and args.real_test is not None:
+            print(
+                "[cv] set uji struk asli TIDAK dibaca selama pemilihan C; "
+                "baru dipakai setelah C terpilih"
+            )
+
+        # Augmentasi sintetis + katalog dihitung sekali dan dipakai semua lipatan.
+        base_frame = T.base_training_frame(
             train,
             catalog,
             preprocessor,
             held_out_products=held_out,
             n_noisy=args.noise_copies,
             seed=1,
-            real_train=real_train,
-            real_noise_copies=args.real_noise_copies,
-            model_factory=factory,
         )
-        row = {"variant": label, **evaluate(model, test, real_test)}
-        if C is not None:
-            row["C"] = C
-        rows.append(row)
-        elapsed = time.perf_counter() - variant_started
-        print(f"  selesai {label} dalam {elapsed:.1f} detik", flush=True)
-    total = time.perf_counter() - started
+        splits, split_description = (
+            make_cv_splits(real_train["kategori"]) if args.select_on_cv else (None, None)
+        )
+        if splits is not None:
+            print(
+                f"[cv] {split_description}; {len(splits)} lipatan atas "
+                f"real_struk_train (n={len(real_train)})"
+            )
+        else:
+            print("[cv] dilewati: --select-on-test memilih C dari set uji")
 
-    print_table(rows)
-    if not args.c_grid:
-        print_baseline_deltas(rows)
-        report_gate(rows)
-    else:
-        select_c(rows)
+        grid_rows: list[dict] = []
+        for C in C_GRID:
+            factory = partial(T.build_model, C=C)
+            cv_started = time.perf_counter()
+            if splits is not None:
+                cv_mean, cv_std, scores = cv_real_accuracy(
+                    factory,
+                    base_frame,
+                    real_train,
+                    splits,
+                    preprocessor,
+                    args.real_noise_copies,
+                )
+            else:
+                cv_mean, cv_std, scores = float("nan"), float("nan"), []
+            model = fit_on_frame(
+                factory,
+                base_frame,
+                real_train,
+                preprocessor,
+                args.real_noise_copies,
+            )
+            row = {
+                "C": C,
+                "cv_real_acc_mean": cv_mean,
+                "cv_real_acc_std": cv_std,
+                **evaluate(model, test, real_test),
+            }
+            grid_rows.append(row)
+            print(
+                f"  C={C:g}: cv_real_acc={cv_mean:.3f}+/-{cv_std:.3f} "
+                f"lipatan={[round(score, 3) for score in scores]} "
+                f"synthetic_acc_15={row['synthetic_acc_15']:.3f} "
+                f"({time.perf_counter() - cv_started:.1f} detik)",
+                flush=True,
+            )
 
-    frame = pd.DataFrame(rows)
-    frame.to_csv(output, index=False)
-    print(f"\nTabel ditulis ke {output}")
-    print(f"Total waktu pelatihan+evaluasi: {total:.1f} detik")
+        print_table(grid_rows, GRID_COLUMNS)
+        pd.DataFrame(grid_rows)[list(GRID_COLUMNS)].to_csv(
+            grid_output, index=False
+        )
+        print(f"[grid] tabel CV ditulis ke {grid_output}")
+
+        chosen = (
+            select_c(grid_rows)
+            if args.select_on_cv
+            else select_c_on_test(grid_rows)
+        )
+        chosen_c = chosen["C"]
+
+        # Baru sekarang set uji struk asli disentuh, sekali, dengan C terpilih.
+        if args.real_test is not None:
+            if real_test is None:
+                real_test = load_real_test()
+            print(
+                f"\n[final] tabel perbandingan pada set uji, C={chosen_c:g} "
+                "(set uji pertama kali dipakai di sini)"
+            )
+            variants = [
+                ("nb_char", T.build_nb_model),
+                ("lr_char", partial(T.build_lr_char_model, C=chosen_c)),
+                ("lr_union", partial(T.build_model, C=chosen_c)),
+            ]
+            rows = run_comparison(
+                variants,
+                train,
+                catalog,
+                preprocessor,
+                held_out,
+                test,
+                real_test,
+                real_train,
+                args,
+            )
+            print_table(rows)
+            print_baseline_deltas(rows)
+            report_gate(rows)
+            pd.DataFrame(rows).to_csv(output, index=False)
+            print(f"\nTabel ditulis ke {output}")
+            if abs(chosen_c - T.DEFAULT_PARAMS["C"]) > 1e-12:
+                print(
+                    f"[catatan] C terpilih {chosen_c:g} != DEFAULT_PARAMS "
+                    f"{T.DEFAULT_PARAMS['C']:g}; pin nilai itu di training.py lalu "
+                    "jalankan ulang skrip tanpa --c-grid."
+                )
+        else:
+            print("\n[final] --real-test tidak diberikan; tabel perbandingan dilewati")
+
+    print(f"Total waktu: {time.perf_counter() - started:.1f} detik")
 
 
 if __name__ == "__main__":

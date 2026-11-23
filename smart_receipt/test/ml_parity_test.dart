@@ -69,6 +69,25 @@ void main() {
       ),
       isNotEmpty,
     );
+
+    // Tier fuzzy (skor 0,8) adalah satu-satunya cabang katalog yang tidak
+    // pernah tersentuh sampel acak: seluruh hit katalog dari 300 baris adalah
+    // exact/token-set. Tanpa assertion ini, regenerasi fixture bisa membuang
+    // satu-satunya kasus fuzzy dan cabang itu kehilangan bukti paritas tanpa
+    // ada test yang gagal.
+    final Iterable<Map<String, dynamic>> fuzzyCases = _cases
+        .cast<Map<String, dynamic>>()
+        .where(
+          (Map<String, dynamic> entry) =>
+              entry['source'] == 'catalog' &&
+              ((entry['confidence'] as num).toDouble() - 0.8).abs() <= 1e-12,
+        );
+    expect(
+      fuzzyCases,
+      isNotEmpty,
+      reason: 'fixture harus memuat minimal satu hit katalog fuzzy (0,8); '
+          'cabang itu tidak pernah muncul di sampel acak',
+    );
   });
 
   test('Dart mereproduksi keluaran orkestrator Python pada seluruh kasus',

@@ -118,6 +118,22 @@ ADVERSARIAL_RAW = [
 #: * tab/newline, nominal rupiah, singkatan, 500 karakter, dan unicode -> tepi
 #:   normalisasi + ekstraktor fitur.
 #:
+#: Blok fuzzy (tier ketiga katalog, skor 0,8). Sampel acak tidak pernah
+#: menyentuhnya — seluruh hit katalog dari 300 baris adalah exact/token-set —
+#: sehingga tanpa blok ini cabang fuzzy tidak punya bukti paritas sama sekali:
+#:
+#: * ``'bim0li'`` -> **hit fuzzy**: satu token, 6 huruf, jarak edit 1 dari entri
+#:   katalog ``'bimoli'`` (salah baca OCR ``o`` -> ``0``). Skor 0,8.
+#: * ``'mie instan goreng extra'`` -> **gerbang sisi kueri**: kueri multi-token
+#:   tidak boleh masuk tier fuzzy, jadi jatuh ke model.
+#: * ``'wipoll'`` -> **gerbang sisi entri**: kueri satu token 6 huruf yang jarak
+#:   editnya 1 dari entri ``'wipol'`` (5 huruf), tetapi entri < 6 huruf tidak
+#:   pernah menjadi kandidat fuzzy, jadi tidak ada hit.
+#: * ``'sabunn'`` -> negatif: tidak ada entri ``'sabun'`` di katalog (hanya
+#:   ``'sabun <merek>'`` multi-token), jadi tidak ada kandidat jarak 1.
+#: * ``'indomiee'`` -> negatif: tidak ada entri ``'indomie'``, jadi tier fuzzy
+#:   bukan korektor ejaan umum; kueri jatuh ke model.
+#:
 #: Dedup berdasarkan ``raw`` terhadap 300 sampel supaya tidak ada baris ganda.
 PARITY_ADVERSARIAL_RAW = [
     "",
@@ -140,6 +156,12 @@ PARITY_ADVERSARIAL_RAW = [
     "aqua club 600ml",
     "sabun lifebuoy",
     "kapal api",
+    # Blok fuzzy (tier ketiga katalog): hit 0,8 + dua gerbang + dua negatif.
+    "bim0li",
+    "mie instan goreng extra",
+    "wipoll",
+    "sabunn",
+    "indomiee",
 ]
 
 

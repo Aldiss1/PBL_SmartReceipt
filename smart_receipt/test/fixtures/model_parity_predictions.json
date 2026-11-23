@@ -2552,6 +2552,46 @@
    "categoryId": 2,
    "confidence": 0.9650777174330015,
    "needsReview": false
+  },
+  {
+   "raw": "bim0li",
+   "source": "catalog",
+   "topLabel": "Makanan",
+   "categoryId": 1,
+   "confidence": 0.8,
+   "needsReview": false
+  },
+  {
+   "raw": "mie instan goreng extra",
+   "source": "model",
+   "topLabel": "Makanan",
+   "categoryId": 1,
+   "confidence": 0.9641134454102863,
+   "needsReview": false
+  },
+  {
+   "raw": "wipoll",
+   "source": "model",
+   "topLabel": "Rumah Tangga",
+   "categoryId": 3,
+   "confidence": 0.27496710035577554,
+   "needsReview": true
+  },
+  {
+   "raw": "sabunn",
+   "source": "model",
+   "topLabel": "Perawatan Diri",
+   "categoryId": 4,
+   "confidence": 0.4641177588372194,
+   "needsReview": false
+  },
+  {
+   "raw": "indomiee",
+   "source": "model",
+   "topLabel": "Makanan",
+   "categoryId": 1,
+   "confidence": 0.43982730841384965,
+   "needsReview": false
   }
  ]
 }

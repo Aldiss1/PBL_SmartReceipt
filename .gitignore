@@ -11,3 +11,6 @@ __pycache__/
 ML/*.joblib
 ML/.venv/
 ML/.cord_cache/
+
+# Set held-out untuk evaluasi OCR (tidak di-commit)
+/test_assets/struk/heldout*/

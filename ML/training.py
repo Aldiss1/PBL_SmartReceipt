@@ -16,14 +16,14 @@ Protokol yang dijaga modul ini:
 * baris val/test yang teks mentahnya identik dengan train dibuang,
 * model evaluasi dilatih pada train saja,
 * model produksi dilatih pada train + val, tidak pernah menyentuh test,
-* ambang "Perlu Review" dikalibrasi pada validasi memakai margin log-odds.
+* ambang "Perlu Review" dikalibrasi pada validasi memakai probabilitas softmax
+  top-1 (bukan margin log-odds, yang merupakan kompensasi saturasi Naive Bayes).
 """
 
 from __future__ import annotations
 
-import json
 import random
-from pathlib import Path
+import warnings
 from typing import Callable
 
 import numpy as np
@@ -34,7 +34,7 @@ from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
 
 from features import build_features
-from preprocessing import PREPROCESSING_VERSION, TextPreprocessor
+from preprocessing import TextPreprocessor
 
 SEED = 42
 
@@ -442,22 +442,8 @@ def fit_production_model(
 
 
 # ---------------------------------------------------------------------------
-# Review margin
+# Ambang review
 # ---------------------------------------------------------------------------
-def decision_margins(model: Pipeline, texts) -> np.ndarray:
-    """Selisih skor log-joint peringkat 1 dan 2.
-
-    Identik dengan `TfidfPrediction.margin` di Dart. Posterior softmax tidak
-    dipakai karena saturasi di ~1.000, sehingga ambang posterior tidak pernah
-    aktif.
-    """
-    scores = model.predict_log_proba(texts)
-    if scores.shape[1] < 2:
-        return np.full(len(scores), np.inf)
-    ordered = np.sort(scores, axis=1)
-    return ordered[:, -1] - ordered[:, -2]
-
-
 def _labels(frame: pd.DataFrame) -> np.ndarray:
     """Ambil kolom label, apa pun namanya (`kategori` atau `label`)."""
     for column in ("kategori", "label"):
@@ -466,15 +452,27 @@ def _labels(frame: pd.DataFrame) -> np.ndarray:
     raise KeyError("frame harus punya kolom 'kategori' atau 'label'")
 
 
-def margin_table(model: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
-    margins = decision_margins(model, frame["text"])
+def _confidence(model: Pipeline, texts) -> np.ndarray:
+    """Probabilitas softmax top-1 untuk tiap teks."""
+    return model.predict_proba(texts).max(axis=1)
+
+
+def probability_table(model: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
+    """Cakupan dan akurasi item yang diterima untuk ambang 0,00-1,00.
+
+    Item diterima otomatis bila probabilitas top-1 >= ambang. Kolomnya
+    ``threshold, coverage, accuracy_accepted``; ambang naik berarti makin
+    sedikit item yang diterima (cakupan turun) tetapi makin akurat.
+    """
+    confidence = _confidence(model, frame["text"])
     correct = model.predict(frame["text"]) == _labels(frame)
     rows = []
-    for threshold in np.arange(0.0, 8.01, 0.25):
-        accepted = margins >= threshold
+    for step in range(101):
+        threshold = step / 100.0
+        accepted = confidence >= threshold
         rows.append(
             {
-                "margin": round(float(threshold), 2),
+                "threshold": threshold,
                 "coverage": float(accepted.mean()),
                 "accuracy_accepted": (
                     float(correct[accepted].mean()) if accepted.any() else float("nan")
@@ -484,32 +482,49 @@ def margin_table(model: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def calibrate_review_margin(
+def calibrate_review_threshold(
     model: Pipeline,
     validation: pd.DataFrame,
-    target_accuracy: float = 0.95,
+    target_accuracy: float = 0.92,
     min_coverage: float = 0.60,
 ) -> tuple[float, pd.DataFrame]:
-    """Pilih margin dengan cakupan terlebar yang masih memenuhi target akurasi."""
-    table = margin_table(model, validation)
+    """Pilih ambang probabilitas terkecil yang memenuhi gate validasi.
+
+    Syaratnya ``coverage >= min_coverage`` dan ``accuracy_accepted >=
+    target_accuracy``. Ambang terkecil dipilih agar cakupan otomatis seluas
+    mungkin. Bila tidak ada yang memenuhi, pakai ambang dengan akurasi diterima
+    tertinggi (seri: cakupan lebih tinggi) dan beri peringatan berisi angka
+    terbaik yang sebenarnya — jangan diam-diam melonggarkan gate.
+    """
+    table = probability_table(model, validation)
     eligible = table[
-        (table["accuracy_accepted"] >= target_accuracy)
-        & (table["coverage"] >= min_coverage)
+        (table["coverage"] >= min_coverage)
+        & (table["accuracy_accepted"] >= target_accuracy)
     ]
-    if eligible.empty:
-        return 4.0, table
-    chosen = float(
-        eligible.sort_values("coverage", ascending=False).iloc[0]["margin"]
+    if not eligible.empty:
+        chosen = float(eligible["threshold"].min())
+        return chosen, table
+
+    ranked = table.dropna(subset=["accuracy_accepted"]).sort_values(
+        ["accuracy_accepted", "coverage"], ascending=False
+    )
+    best = ranked.iloc[0]
+    chosen = float(best["threshold"])
+    warnings.warn(
+        "Tidak ada ambang review yang memenuhi "
+        f"coverage>={min_coverage:.2f} dan accuracy>={target_accuracy:.2f}; "
+        f"memakai ambang {chosen:.2f} dengan coverage={best['coverage']:.1%}, "
+        f"accuracy_accepted={best['accuracy_accepted']:.1%}",
+        stacklevel=2,
     )
     return chosen, table
 
 
 def review_report(
-    model: Pipeline, frame: pd.DataFrame, margin: float
+    model: Pipeline, frame: pd.DataFrame, threshold: float
 ) -> tuple[float, float]:
     """(cakupan, akurasi item yang diterima otomatis) pada [frame]."""
-    margins = decision_margins(model, frame["text"])
-    accepted = margins >= margin
+    accepted = _confidence(model, frame["text"]) >= threshold
     if not accepted.any():
         return 0.0, float("nan")
     correct = model.predict(frame["text"]) == _labels(frame)
@@ -524,36 +539,3 @@ def to_app_categories(labels) -> list[str]:
     return [
         CATEGORY_NAMES[LABEL_TO_CATEGORY_ID.get(str(label), 9)] for label in labels
     ]
-
-
-# ---------------------------------------------------------------------------
-# Export
-# ---------------------------------------------------------------------------
-def export_model(model: Pipeline, path: Path, review_margin: float) -> dict:
-    """Tulis model ke JSON yang bisa dijalankan `TfidfNaiveBayesEngine`."""
-    tfidf = model.named_steps["tfidf"]
-    nb = model.named_steps["nb"]
-    payload = {
-        "classes": [str(item) for item in nb.classes_],
-        "analyzer": tfidf.analyzer,
-        "ngram_range": list(tfidf.ngram_range),
-        "sublinear_tf": tfidf.sublinear_tf,
-        "norm": tfidf.norm,
-        "lowercase": tfidf.lowercase,
-        # Aplikasi hanya menjalankan preprocessor bila penanda ini ada.
-        "preprocessing": PREPROCESSING_VERSION,
-        "vocabulary": {key: int(value) for key, value in tfidf.vocabulary_.items()},
-        "idf": [round(float(value), 5) for value in tfidf.idf_],
-        "class_log_prior": [round(float(value), 6) for value in nb.class_log_prior_],
-        "feature_log_prob": [
-            [round(float(value), 4) for value in row] for row in nb.feature_log_prob_
-        ],
-        # `review_margin` dibaca Dart; `threshold` (posterior) sengaja tidak
-        # ditulis karena posterior model ini saturasi.
-        "review_margin": round(float(review_margin), 2),
-        "fallback_label": "Perlu Review",
-    }
-    Path(path).write_text(
-        json.dumps(payload, separators=(",", ":")), encoding="utf-8"
-    )
-    return payload

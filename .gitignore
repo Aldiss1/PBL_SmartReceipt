@@ -6,3 +6,8 @@ smart_receipt/ios/build/
 __pycache__/
 *.pyc
 .ipynb_checkpoints/
+
+# Artefak latihan lokal (intermediate)
+ML/*.joblib
+ML/.venv/
+ML/.cord_cache/

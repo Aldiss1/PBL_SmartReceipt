@@ -22,6 +22,7 @@ Jalankan setelah `train_real_model.py`:
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 from collections import Counter, defaultdict
@@ -146,16 +147,56 @@ def build_eval_dataset(test: pd.DataFrame) -> list[dict]:
     return samples[:EVAL_SAMPLES]
 
 
+def write_preprocessing_fixture(
+    preprocessor: TextPreprocessor, rows: list[dict]
+) -> None:
+    """Tulis `preprocessing_parity.json` saja, tanpa memuat model."""
+    FIXTURES.mkdir(parents=True, exist_ok=True)
+    preprocessing_rows = [
+        {"raw": row["text"], "expected": preprocessor.normalize(row["text"])}
+        for row in rows
+    ]
+    (FIXTURES / "preprocessing_parity.json").write_text(
+        json.dumps(
+            {
+                "_comment": (
+                    "Dibangkitkan ML/make_fixtures.py. `expected` berasal dari "
+                    "ML/preprocessing.py; Dart wajib menghasilkan string identik."
+                ),
+                "cases": preprocessing_rows,
+            },
+            ensure_ascii=False,
+            indent=1,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    print(f"preprocessing_parity.json: {len(preprocessing_rows)} kasus")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--only-preprocessing",
+        action="store_true",
+        help="hanya tulis test/fixtures/preprocessing_parity.json (tanpa memuat model)",
+    )
+    args = parser.parse_args()
+
     preprocessor = TextPreprocessor()
-    payload = json.loads(MODEL_JSON.read_text(encoding="utf-8"))
-    engine = DartEngineReplica(payload)
 
     base = pd.read_csv(BASE_CSV).dropna(subset=["receipt_text", "kategori"])
     train, val, test = T.split_dataset(base, preprocessor)
+    samples = build_eval_dataset(test)
+
+    if args.only_preprocessing:
+        write_preprocessing_fixture(preprocessor, samples[:PARITY_SAMPLES])
+        return
+
+    payload = json.loads(MODEL_JSON.read_text(encoding="utf-8"))
+    engine = DartEngineReplica(payload)
 
     # --- 1. Dataset evaluasi aplikasi --------------------------------------
-    samples = build_eval_dataset(test)
     EVAL_ASSET.write_text(
         json.dumps(
             {
@@ -183,26 +224,7 @@ def main() -> None:
     FIXTURES.mkdir(parents=True, exist_ok=True)
     parity_rows = samples[:PARITY_SAMPLES]
 
-    preprocessing_rows = [
-        {"raw": row["text"], "expected": preprocessor.normalize(row["text"])}
-        for row in parity_rows
-    ]
-    (FIXTURES / "preprocessing_parity.json").write_text(
-        json.dumps(
-            {
-                "_comment": (
-                    "Dibangkitkan ML/make_fixtures.py. `expected` berasal dari "
-                    "ML/preprocessing.py; Dart wajib menghasilkan string identik."
-                ),
-                "cases": preprocessing_rows,
-            },
-            ensure_ascii=False,
-            indent=1,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    print(f"preprocessing_parity.json: {len(preprocessing_rows)} kasus")
+    write_preprocessing_fixture(preprocessor, parity_rows)
 
     prediction_rows = []
     for row in parity_rows:

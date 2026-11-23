@@ -38,14 +38,8 @@ dependencies:
   path: ^1.8.3
   path_provider: ^2.1.0
 
-  # Image Picker & Processing
+  # Image Picker
   image_picker: ^1.0.4
-
-  # OCR: Google ML Kit on-device text recognition (Indonesian / Latin script).
-  google_mlkit_text_recognition: ^0.14.0
-
-  # On-device image preprocessing: rotation, brightness, blur detection.
-  image: ^4.2.0
 
   # State Management
   provider: ^6.1.0
@@ -60,11 +54,6 @@ dependencies:
 
 dev_dependencies:
   flutter_test:
-    sdk: flutter
-
-  # Runs the real ML Kit pipeline on a device/emulator so OCR accuracy is
-  # measured against actual receipts, not simulated text.
-  integration_test:
     sdk: flutter
 
   # The "flutter_lints" package below contains a set of recommended lints to
@@ -99,13 +88,9 @@ flutter:
   uses-material-design: true
 
   # To add assets to your application, add an assets section, like this:
-  assets:
-    - assets/model_kategori_produk.json
-    - assets/text_normalization_id.json
-    - assets/eval_dataset_dummy.json
-    # Receipt photos for the on-device OCR harness are deliberately NOT bundled:
-    # a release build should not carry ~70 MB of test images. They live under
-    # `test_assets/struk/` and `tool/ocr_assets.sh` copies them to the device.
+  # assets:
+  #   - images/a_dot_burr.jpeg
+  #   - images/a_dot_ham.jpeg
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

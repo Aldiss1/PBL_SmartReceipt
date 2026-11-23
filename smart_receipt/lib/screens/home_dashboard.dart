@@ -218,7 +218,6 @@ class _HomeDashboardState extends State<HomeDashboard> {
           nav: AppBottomNav(
             activeIndex: 0,
             onSelect: (int i) => navigateTab(context, i),
-            onScan: () => openScan(context),
           ),
           child: Column(
           children: [
@@ -279,8 +278,6 @@ class _HomeDashboardState extends State<HomeDashboard> {
                       const _NoTransactionsHint()
                     else
                       ...recent.map(_TransactionCard.new),
-                    const SizedBox(height: 8),
-                    const _ScanPromoCard(),
                   ],
                 ),
               ),
@@ -1165,95 +1162,6 @@ class _TransactionCard extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Scan promo
-// ---------------------------------------------------------------------------
-
-class _ScanPromoCard extends StatelessWidget {
-  const _ScanPromoCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.promoBg,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: AppColors.orange,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Icon(
-              Icons.document_scanner_outlined,
-              size: 24,
-              color: Color(0xFF3A2A00),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Ada struk belanjaan baru?',
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textDark,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  'Otomatis deteksi pos & total pengeluaran',
-                  maxLines: 2,
-                  style: TextStyle(fontSize: 10.5, color: AppColors.textMuted),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: () => openScan(context),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.buttonBg,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.center_focus_strong,
-                    size: 17,
-                    color: AppColors.onButton,
-                  ),
-                  const SizedBox(width: 7),
-                  Text(
-                    'Scan',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.onButton,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

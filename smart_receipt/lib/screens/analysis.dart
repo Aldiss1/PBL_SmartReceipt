@@ -41,7 +41,6 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           nav: AppBottomNav(
             activeIndex: 3,
             onSelect: (int i) => navigateTab(context, i),
-            onScan: () => openScan(context),
           ),
           child: Column(
           children: <Widget>[

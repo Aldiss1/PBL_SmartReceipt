@@ -6,10 +6,9 @@
 # kehilangan apa pun — perintah Flutter berikutnya akan membuatnya lagi.
 #
 #   bash tool/clean.sh          # artefak Flutter + sampah macOS
-#   bash tool/clean.sh --all    # tambah Pods iOS dan cache Python
+#   bash tool/clean.sh --all    # tambah Pods iOS
 #
-# Yang TIDAK dihapus: assets/, test_assets/struk/, dan ML/.cord_cache/
-# (sumber data held-out, tidak bisa dibuat ulang tanpa unduh ulang CORD).
+# Yang TIDAK dihapus: aset aplikasi dan data lokal pengguna.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,12 +28,10 @@ remove "$ROOT/build"
 remove "$ROOT/.dart_tool"
 
 if [ "${1:-}" = "--all" ]; then
-  echo "Membersihkan cache platform dan Python ..."
+  echo "Membersihkan cache platform ..."
   remove "$ROOT/ios/Pods"
   remove "$ROOT/ios/build"
   remove "$ROOT/macos/Pods"
-  remove "$PROJECT_ROOT/ML/__pycache__"
-  remove "$PROJECT_ROOT/ML/uts/__pycache__"
 fi
 
 find "$PROJECT_ROOT" -name ".DS_Store" -not -path "*/.git/*" -delete 2>/dev/null || true

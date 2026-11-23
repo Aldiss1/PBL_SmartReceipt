@@ -85,12 +85,13 @@ class EmptyStateView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 26),
-            PrimaryButton(
-              label: actionLabel,
-              icon: Icons.photo_camera_outlined,
-              expanded: false,
-              onPressed: onAction ?? () => openScan(context),
-            ),
+            if (onAction != null)
+              PrimaryButton(
+                label: actionLabel,
+                icon: Icons.photo_camera_outlined,
+                expanded: false,
+                onPressed: onAction!,
+              ),
           ],
         ),
       ),
@@ -113,7 +114,6 @@ class EmptyStateScreen extends StatelessWidget {
           nav: AppBottomNav(
             activeIndex: 1,
             onSelect: (int i) => navigateTab(context, i),
-            onScan: () => openScan(context),
           ),
           child: Column(
           children: <Widget>[

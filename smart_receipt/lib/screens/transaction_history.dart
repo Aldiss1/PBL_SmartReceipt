@@ -147,7 +147,6 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
           nav: AppBottomNav(
             activeIndex: 1,
             onSelect: (int i) => navigateTab(context, i),
-            onScan: () => openScan(context),
           ),
           child: Column(
             children: <Widget>[
@@ -243,12 +242,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     }
 
     if (provider.receipts.isEmpty) {
-      return EmptyStateView(
+      return const EmptyStateView(
         title: 'Belum Ada Transaksi',
-        message: 'Mulai catat pengeluaran Anda dengan memindai struk pertama. '
-            'Hasilnya akan muncul di sini.',
-        actionLabel: 'Scan Struk Sekarang',
-        onAction: () => openScan(context),
+        message: 'Transaksi yang Anda catat akan muncul di sini.',
       );
     }
 

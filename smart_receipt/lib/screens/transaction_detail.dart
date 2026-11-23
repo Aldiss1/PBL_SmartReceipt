@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../navigation/app_route.dart';
 import '../theme/app_colors.dart';
-import '../navigation/app_nav.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/receipt_photo_preview.dart';
 import '../data/receipt_adapter.dart';
@@ -57,7 +56,7 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
     final bool? saved = await Navigator.push<bool>(
       context,
       appRoute(
-        ReviewTransactionScreen.edit(
+        ReviewTransactionScreen(
           receipt: receipt,
           categoryName: provider.categoryNameFor,
         ),
@@ -230,14 +229,6 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
                     _SummaryCard(transaction: transaction),
                   ],
                 ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 8, 22, 22),
-              child: PrimaryButton(
-                label: 'Scan Struk Baru',
-                icon: Icons.photo_camera_outlined,
-                onPressed: () => openScan(context),
               ),
             ),
           ],

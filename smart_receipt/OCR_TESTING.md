@@ -29,9 +29,9 @@ flutter test integration_test/ocr_heldout_e_test.dart -d emulator-5554 \
   --dart-define="OCR_HARNESS_URL=http://10.0.2.2:8765"
 ```
 
-Nama file test per set: `ocr_dev_test.dart`, `ocr_heldout_test.dart` (A),
-`ocr_heldout_b_test.dart`, `ocr_heldout_c_test.dart`, `ocr_heldout_d_test.dart`,
-`ocr_heldout_e_test.dart`. Pembungkusnya:
+Nama file test per set: `ocr_real_receipts_test.dart` (dev),
+`ocr_heldout_test.dart` (A), `ocr_heldout_b_test.dart`, `ocr_heldout_c_test.dart`,
+`ocr_heldout_d_test.dart`, `ocr_heldout_e_test.dart`. Pembungkusnya:
 
 ```bash
 bash tool/ocr_assets.sh list          # set apa saja yang tersedia
@@ -83,7 +83,7 @@ karakter → CER 6,3%, sedangkan metrik "ketemu" akan melaporkannya 100% benar.
 | **Held-out A** (`struk/heldout/`) | 10 struk CORD v2 validation, seed 42 | **terbakar** selama pencarian bug |
 | **Held-out B** (`struk/heldout_b/`) | 10 struk, seed 7, tanpa set A | **terbakar** selama pencarian bug |
 | **Held-out C** (`struk/heldout_c/`) | 10 struk, seed 2026, tanpa A+B | **terbakar** selama pencarian bug |
-| **Held-out D** (`struk/heldout_d/`) | 10 struk, seed 2027, tanpa A+B+C | tidak dipakai tuning; diukur untuk baseline lalu diulang setelah perbaikan sebagai konfirmasi (hasil identik) |
+| **Held-out D** (`struk/heldout_d/`) | 10 struk, seed 2027, tanpa A+B+C | tidak dipakai tuning; diukur untuk baseline, lalu diukur ulang setelah perbaikan (angka pasca-perbaikan tereproduksi persis) |
 | **Held-out E** (`struk/heldout_e/`) | 10 struk, seed 2028, tanpa A–D | **final**: tidak pernah dipakai tuning apa pun, diukur **sekali** |
 
 Setiap kali set held-out dipakai untuk mencari bug, set itu harus diganti yang

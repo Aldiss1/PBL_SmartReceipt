@@ -42,6 +42,14 @@ Menghasilkan empat berkas:
    (``catalog_applied: true``), sehingga angkanya mencerminkan orkestrator yang
    dikirim, bukan model telanjang.
 
+5. ``smart_receipt/test/fixtures/cord_eval.json``
+   ``{"_comment": ..., "artifact_sha256": ..., "expected_accuracy": ...,
+   "cases": [{raw, label, categoryId}, ...]}`` — 182 baris **CORD test asli**
+   (``real_struk_indonesia.csv``) setelah dibersihkan persis seperti jalur
+   ``train_real_model.py --real-test``. Inilah satu-satunya gerbang otomatis
+   untuk lantai rencana "akurasi 9 kategori pada 182 item CORD test >= 0,78";
+   tanpa berkas ini lantai itu hanya tercatat di dokumen.
+
 Jalankan setelah ``train_real_model.py``::
 
     python make_fixtures.py
@@ -52,6 +60,7 @@ Jalankan setelah ``train_real_model.py``::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import tempfile
@@ -81,8 +90,14 @@ BASE_CSV = HERE / "Dataset_SmartReceipt_Sintetis.csv"
 CATALOG_TRAIN_CSV = HERE / "Dataset_Katalog_Indonesia_Sintetis_v1.csv"
 REAL_TRAIN_CSV = HERE / "real_struk_train.csv"
 
+#: Set uji CORD asli. Dimuat lewat jalur yang sama dengan
+#: ``train_real_model.py --real-test``: ``load_csv`` -> ``T.prepare``, lalu
+#: baris yang teks mentahnya juga ada di ``real_struk_train.csv`` dibuang.
+CORD_TEST_CSV = HERE / "real_struk_indonesia.csv"
+
 EVAL_ASSET = APP / "assets" / "eval_dataset_dummy.json"
 REVIEW_GATE_FIXTURE = APP / "test" / "fixtures" / "review_gate.json"
+CORD_EVAL_FIXTURE = APP / "test" / "fixtures" / "cord_eval.json"
 FIXTURES = APP / "test" / "fixtures"
 
 EVAL_SAMPLES = 300
@@ -297,6 +312,50 @@ def _split_metrics(
         )
 
     return metrics
+
+
+def _macro_f1_over_union(gold: list[int], predicted: list[int]) -> float:
+    """Macro-F1 atas gabungan label gold+prediksi (definisi sklearn default).
+
+    Sklearn menghitung ``f1_score(..., average='macro')`` tanpa argumen
+    ``labels`` atas union label yang muncul di gold **dan** prediksi. Uji Dart
+    mengimplementasikan definisi yang sama; angka ini dicatat di fixture supaya
+    keduanya tidak bisa menyimpang tanpa uji merah.
+
+    Kategori yang tidak pernah muncul di gold maupun prediksi tidak dihitung
+    (F1-nya tidak terdefinisi). Definisi "kesembilan kategori" yang dipakai
+    lantai rencana berbeda — lihat ``hasil_gate_akhir.json``.
+    """
+    labels = sorted(set(gold) | set(predicted))
+    if not labels:
+        return 0.0
+    total = 0.0
+    for label in labels:
+        true_positive = sum(
+            1 for g, p in zip(gold, predicted) if g == label and p == label
+        )
+        false_positive = sum(
+            1 for g, p in zip(gold, predicted) if g != label and p == label
+        )
+        false_negative = sum(
+            1 for g, p in zip(gold, predicted) if g == label and p != label
+        )
+        precision = (
+            true_positive / (true_positive + false_positive)
+            if true_positive + false_positive
+            else 0.0
+        )
+        recall = (
+            true_positive / (true_positive + false_negative)
+            if true_positive + false_negative
+            else 0.0
+        )
+        total += (
+            2 * precision * recall / (precision + recall)
+            if precision + recall
+            else 0.0
+        )
+    return total / len(labels)
 
 
 # ---------------------------------------------------------------------------
@@ -563,6 +622,114 @@ def write_review_gate_fixture(
     return fixture
 
 
+def write_cord_eval_fixture(
+    preprocessor: TextPreprocessor,
+    payload: dict,
+    catalog: CatalogMatcher,
+) -> dict:
+    """Tulis ``cord_eval.json``: 182 baris CORD test asli untuk gate akurasi.
+
+    Pemuatan menyalin jalur ``train_real_model.py --real-test``:
+
+    1. ``load_csv`` (buang baris kosong / kategori kosong, normalisasi tidak
+       kosong),
+    2. ``T.prepare`` (tambah kolom ``text`` ternormalisasi),
+    3. buang baris yang **teks mentahnya** juga ada di ``real_struk_train.csv``.
+
+    Langkah 3 penting: CORD test dan CORD train berasal dari sumber yang sama,
+    dan duplikat verbatim akan menaikkan akurasi tanpa mengukur generalisasi.
+    Setelah ketiganya, ukuran yang diharapkan adalah **182 baris**.
+
+    ``expected_*`` dihitung dari **orkestrator kiriman** (normalisasi -> katalog
+    -> model -> fallback), jalur yang sama dengan ``ItemClassifier`` di Dart.
+    Uji Dart menghitung ulang angka itu dan menuntut selisihnya <= 1e-6, jadi
+    fixture basi (mis. model diekspor ulang tanpa regenerasi) langsung gagal.
+    """
+    # Impor lokal supaya `--only-preprocessing` tidak menarik sklearn.
+    from train_real_model import load_csv
+
+    cord = T.prepare(load_csv(CORD_TEST_CSV, preprocessor), preprocessor)
+    train_texts = set(load_csv(REAL_TRAIN_CSV, preprocessor)["receipt_text"])
+    cord = cord[~cord["receipt_text"].isin(train_texts)].reset_index(drop=True)
+
+    label_to_category_id = {
+        str(label): int(value)
+        for label, value in payload["label_to_category_id"].items()
+    }
+    cases: list[dict] = []
+    truth_ids: list[int] = []
+    for row in cord.itertuples(index=False):
+        raw = str(row.receipt_text)
+        label = str(row.kategori)
+        category_id = int(label_to_category_id.get(label, 9))
+        cases.append(
+            {"raw": raw, "label": label, "categoryId": category_id}
+        )
+        truth_ids.append(category_id)
+
+    predictions = [
+        classify_expected(payload, preprocessor, catalog, case["raw"])
+        for case in cases
+    ]
+    predicted_ids = [int(prediction["categoryId"]) for prediction in predictions]
+    correct = sum(
+        1 for predicted, truth in zip(predicted_ids, truth_ids) if predicted == truth
+    )
+    accepted = [
+        (predicted, truth)
+        for predicted, truth, prediction in zip(
+            predicted_ids, truth_ids, predictions
+        )
+        if not prediction["needsReview"]
+    ]
+    accepted_correct = sum(
+        1 for predicted, truth in accepted if predicted == truth
+    )
+
+    fixture = {
+        "_comment": (
+            "Set uji CORD asli (real_struk_indonesia.csv) dikurangi baris yang "
+            "teksnya juga ada di real_struk_train.csv. Dibangkitkan "
+            "ML/make_fixtures.py. `categoryId` adalah id kategori aplikasi "
+            "hasil pemetaan LABEL_TO_CATEGORY_ID. `expected_*` dihitung dengan "
+            "jalur orkestrator kiriman (normalisasi -> katalog -> model -> "
+            "fallback, katalog DIPAKAI); uji Dart menghitung ulang dan "
+            "menuntut selisih <= 1e-6. `expected_macro_f1_9` memakai definisi "
+            "sklearn default: macro atas gabungan label gold+prediksi (di set "
+            "ini union = 9 kategori aplikasi). `artifact_sha256` dicatat untuk "
+            "provenance; uji Dart tidak menghashtnya karena tidak boleh "
+            "menambah dependensi — `expected_accuracy` yang menjadi penjaga "
+            "fixture basi. Angka artefak TANPA katalog: akurasi 0,8022, "
+            "macro-F1-9 0,3931, cakupan 0,7363, akurasi diterima 0,9179."
+        ),
+        "artifact_sha256": hashlib.sha256(MODEL_JSON.read_bytes()).hexdigest(),
+        "expected_accuracy": correct / len(cases),
+        "expected_review_coverage": len(accepted) / len(cases),
+        "expected_accepted_accuracy": (
+            accepted_correct / len(accepted) if accepted else 0.0
+        ),
+        "expected_macro_f1_9": _macro_f1_over_union(truth_ids, predicted_ids),
+        "cases": cases,
+    }
+    CORD_EVAL_FIXTURE.write_text(
+        json.dumps(fixture, ensure_ascii=False, indent=1) + "\n",
+        encoding="utf-8",
+    )
+    print(
+        f"cord_eval.json: n={len(cases)} "
+        f"accuracy={fixture['expected_accuracy']:.4f} "
+        f"coverage={fixture['expected_review_coverage']:.4f} "
+        f"accepted_accuracy={fixture['expected_accepted_accuracy']:.4f} "
+        f"macro_f1_9={fixture['expected_macro_f1_9']:.4f}"
+    )
+    if len(cases) != 182:
+        print(
+            f"  PERINGATAN: n={len(cases)}, bukan 182; uji Dart menuntut 182. "
+            "Periksa real_struk_indonesia.csv / real_struk_train.csv."
+        )
+    return fixture
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -675,6 +842,9 @@ def main() -> None:
 
     # --- 4. Gate rencana pada split validasi ------------------------------
     write_review_gate_fixture(preprocessor, payload, train, val, test)
+
+    # --- 5. Gate akurasi pada set uji CORD asli ---------------------------
+    write_cord_eval_fixture(preprocessor, payload, catalog)
 
     # --- Ringkasan set uji (regresi, bukan gate rencana) -------------------
     predictions = [

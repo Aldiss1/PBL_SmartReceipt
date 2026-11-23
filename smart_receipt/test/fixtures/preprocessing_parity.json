@@ -1,5 +1,5 @@
 {
- "_comment": "Dibangkitkan ML/make_fixtures.py. `expected` berasal dari ML/preprocessing.py; Dart wajib menghasilkan string identik.",
+ "_comment": "Dibangkitkan ML/make_fixtures.py. `expected` berasal dari ML/preprocessing.py; Dart wajib menghasilkan string identik. Baris terakhir adalah kasus adversarial untuk cabang normalisasi yang jarang muncul di sampel acak.",
  "cases": [
   {
    "raw": "Goo.N Pants",
@@ -1200,6 +1200,110 @@
   {
    "raw": "PRKR MTR",
    "expected": "prkr mtr"
+  },
+  {
+   "raw": "Lifebuoy Sabun",
+   "expected": "sabun"
+  },
+  {
+   "raw": "SABUN LIFEBUOY",
+   "expected": "sabun"
+  },
+  {
+   "raw": "Aquaaa Sabun",
+   "expected": "aquaa sabun"
+  },
+  {
+   "raw": "AQUAAAA",
+   "expected": "aquaa"
+  },
+  {
+   "raw": "Rp 15.000 Sabun",
+   "expected": "sabun"
+  },
+  {
+   "raw": "Rp. 25.500,00",
+   "expected": ""
+  },
+  {
+   "raw": "  Sabun   Lifebuoy  ",
+   "expected": "sabun"
+  },
+  {
+   "raw": "SABUN\tLIFEBUOY",
+   "expected": "sabun"
+  },
+  {
+   "raw": "SABUN\nLIFEBUOY",
+   "expected": "sabun"
+  },
+  {
+   "raw": "2×3 Indomie",
+   "expected": "2x3 mie instan"
+  },
+  {
+   "raw": "Café Sabun",
+   "expected": "caf sabun"
+  },
+  {
+   "raw": "Sabun 2 papan",
+   "expected": "sabun"
+  },
+  {
+   "raw": "SABUN 1 PCS",
+   "expected": "sabun"
+  },
+  {
+   "raw": "KAPAL API",
+   "expected": "kopi"
+  },
+  {
+   "raw": "Mamy Poko",
+   "expected": "popok"
+  },
+  {
+   "raw": "Aqua Galon",
+   "expected": "air mineral"
+  },
+  {
+   "raw": "Teh Botol Sosro",
+   "expected": "teh"
+  },
+  {
+   "raw": "SUNLIGHT CAIR",
+   "expected": "sabun cuci cair"
+  },
+  {
+   "raw": "TOKEN LISTRIK",
+   "expected": "listrik"
+  },
+  {
+   "raw": "Powerbank 10000 mah",
+   "expected": "power bank"
+  },
+  {
+   "raw": "Paracetamol 500 mg",
+   "expected": "obat mg"
+  },
+  {
+   "raw": "...",
+   "expected": ""
+  },
+  {
+   "raw": "Sabun — Lifebuoy",
+   "expected": "sabun"
+  },
+  {
+   "raw": "“Sabun”",
+   "expected": "sabun"
+  },
+  {
+   "raw": "sabun sabun",
+   "expected": "sabun"
+  },
+  {
+   "raw": "***",
+   "expected": ""
   }
  ]
 }

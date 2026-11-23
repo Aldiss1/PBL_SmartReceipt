@@ -25,12 +25,17 @@ void main() {
     expect(pre.normalize('12345'), '');
   });
 
-  test('paritas dengan pipeline Python pada 300 kasus', () {
+  test('paritas dengan pipeline Python pada seluruh kasus fixture', () {
     final Map<String, dynamic> fixture = jsonDecode(
       File('test/fixtures/preprocessing_parity.json').readAsStringSync(),
     ) as Map<String, dynamic>;
     final List<dynamic> cases = fixture['cases'] as List<dynamic>;
-    expect(cases.length, 300);
+    expect(cases.length, greaterThanOrEqualTo(300));
+    expect(
+      cases.map((dynamic c) => (c as Map<String, dynamic>)['raw']).toSet().length,
+      cases.length,
+      reason: 'fixture tidak boleh memuat raw ganda',
+    );
 
     final List<String> mismatches = <String>[];
     for (final dynamic c in cases) {

@@ -45,6 +45,24 @@ FIXTURES = APP / "test" / "fixtures"
 EVAL_SAMPLES = 300
 PARITY_SAMPLES = 300
 
+#: Teks yang sengaja menabrak cabang normalisasi yang jarang (atau tidak pernah)
+#: muncul di sampel acak split test: collapse huruf berulang, aturan singkatan
+#: multi-kata, pola mata uang, karakter unicode mirip, token kembar, spasi/tab/
+#: newline berlebih, hasil kosong, dan satuan telanjang. Tanpa blok ini fixture
+#: paritas tidak akan menangkap regresi pada cabang-cabang tersebut.
+#:
+#: `expected` tetap dihitung `TextPreprocessor().normalize(...)` saat pembangkitan
+#: — jangan pernah menulis hasilnya dengan tangan.
+ADVERSARIAL_RAW = [
+    "Lifebuoy Sabun", "SABUN LIFEBUOY", "Aquaaa Sabun", "AQUAAAA",
+    "Rp 15.000 Sabun", "Rp. 25.500,00", "  Sabun   Lifebuoy  ",
+    "SABUN\tLIFEBUOY", "SABUN\nLIFEBUOY", "2×3 Indomie", "Café Sabun",
+    "Sabun 2 papan", "SABUN 1 PCS", "KAPAL API", "Mamy Poko",
+    "Aqua Galon", "Teh Botol Sosro", "SUNLIGHT CAIR", "TOKEN LISTRIK",
+    "Powerbank 10000 mah", "Paracetamol 500 mg", "...", "Sabun — Lifebuoy",
+    "“Sabun”", "sabun sabun", "***",
+]
+
 
 # ---------------------------------------------------------------------------
 # Peniru mesin inferensi Dart (`TfidfNaiveBayesEngine`)
@@ -156,12 +174,26 @@ def write_preprocessing_fixture(
         {"raw": row["text"], "expected": preprocessor.normalize(row["text"])}
         for row in rows
     ]
+
+    # Blok adversarial: dedup berdasarkan `raw` (sampel menang) supaya uji Dart
+    # bisa menuntut tidak ada `raw` ganda.
+    seen = {row["raw"] for row in preprocessing_rows}
+    for raw in ADVERSARIAL_RAW:
+        if raw in seen:
+            continue
+        seen.add(raw)
+        preprocessing_rows.append(
+            {"raw": raw, "expected": preprocessor.normalize(raw)}
+        )
+
     (FIXTURES / "preprocessing_parity.json").write_text(
         json.dumps(
             {
                 "_comment": (
                     "Dibangkitkan ML/make_fixtures.py. `expected` berasal dari "
-                    "ML/preprocessing.py; Dart wajib menghasilkan string identik."
+                    "ML/preprocessing.py; Dart wajib menghasilkan string identik. "
+                    "Baris terakhir adalah kasus adversarial untuk cabang "
+                    "normalisasi yang jarang muncul di sampel acak."
                 ),
                 "cases": preprocessing_rows,
             },
@@ -171,7 +203,11 @@ def write_preprocessing_fixture(
         + "\n",
         encoding="utf-8",
     )
-    print(f"preprocessing_parity.json: {len(preprocessing_rows)} kasus")
+    adversarial = len(preprocessing_rows) - len(rows)
+    print(
+        f"preprocessing_parity.json: {len(preprocessing_rows)} kasus "
+        f"({len(rows)} sampel + {adversarial} adversarial)"
+    )
 
 
 def main() -> None:

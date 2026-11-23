@@ -97,6 +97,34 @@ def test_coef_shape_matches_class_count(tmp_path):
                for row in payload["coef"])
 
 
+def test_export_maps_every_class_to_app_category_id(tmp_path):
+    """Artefak membawa pemetaan label -> id kategori aplikasi (1..9).
+
+    Sumbernya `training.LABEL_TO_CATEGORY_ID`, bukan tabel kedua di exporter.
+    `Pakaian & Fashion` harus 8: tanpa kunci ini Dart jatuh ke fallback 9 dan
+    paritas Task 11 meleset.
+    """
+    frame = pd.DataFrame(
+        [("mie instan goreng", "Makanan"), ("nasi ayam", "Makanan"),
+         ("air mineral", "Minuman"), ("teh botol", "Minuman"),
+         ("kaos polos", "Pakaian & Fashion"),
+         ("celana jeans", "Pakaian & Fashion")],
+        columns=["text", "kategori"])
+    model = T.build_model().fit(frame["text"], frame["kategori"])
+    payload = E.export_linear_model(model, tmp_path / "m.json", 0.6)
+
+    mapping = payload["label_to_category_id"]
+    assert set(mapping) == set(payload["classes"])
+    assert len(mapping) == len(payload["classes"])
+    assert all(type(value) is int and 1 <= value <= 9
+               for value in mapping.values())
+    assert mapping["Pakaian & Fashion"] == 8
+    assert mapping == {
+        label: T.LABEL_TO_CATEGORY_ID.get(label, 9)
+        for label in payload["classes"]
+    }
+
+
 def test_review_threshold_is_a_probability(tmp_path):
     """Ambang review adalah probabilitas top-1, bukan margin log-odds."""
     frame = pd.DataFrame(

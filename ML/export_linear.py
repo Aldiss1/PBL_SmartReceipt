@@ -8,6 +8,9 @@ Bentuk payload::
     {
       "model_type": "linear_softmax",
       "classes": ["Makanan", ...],          # urutan clf.classes_
+      "label_to_category_id": {             # satu entri per kelas
+        "Makanan": 1, ...                   # id kategori aplikasi 1..9
+      },
       "blocks": {
         "word":    {"analyzer", "ngram_range", "sublinear_tf", "lowercase",
                     "norm", "token_pattern", "vocabulary", "idf", "weight"},
@@ -78,6 +81,12 @@ def export_linear_model(
     # (ia oracle paritas yang dibangun ulang dari JSON saja).
     from features import BLOCK_NAMES, export_feature_config
 
+    # Satu sumber kebenaran pemetaan label -> id kategori aplikasi ada di
+    # `training.LABEL_TO_CATEGORY_ID`; artefak hanya menyalinnya per kelas agar
+    # mesin Dart tidak perlu menebak (lihat Task 10/11). Label di luar tabel
+    # jatuh ke 9 (Lainnya), sama seperti `training.to_app_categories`.
+    from training import LABEL_TO_CATEGORY_ID
+
     # Artefak ini adalah softmax multinomial: satu baris koefisien per kelas.
     # LogisticRegression dengan 2 kelas memakai sigmoid dan hanya memberi satu
     # baris, sehingga softmax atas satu baris akan salah secara diam-diam.
@@ -110,9 +119,15 @@ def export_linear_model(
             block["token_pattern"] = vectorizer.token_pattern
         blocks[name] = block
 
+    classes = [str(label) for label in clf.classes_]
+    label_to_category_id = {
+        label: int(LABEL_TO_CATEGORY_ID.get(label, 9)) for label in classes
+    }
+
     payload = {
         "model_type": MODEL_TYPE,
-        "classes": [str(label) for label in clf.classes_],
+        "classes": classes,
+        "label_to_category_id": label_to_category_id,
         "blocks": blocks,
         "coef": [
             [round(float(value), COEF_DECIMALS) for value in row]

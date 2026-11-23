@@ -6,9 +6,14 @@ noise + data struk asli untuk latihan + katalog tanpa produk held-out), lalu
 mencetak dan menulis satu baris metrik:
 
     variant, synthetic_acc_15, synthetic_acc_9, synthetic_macro_f1_15,
-    real_acc_15, real_acc_9, real_macro_f1_9
+    real_acc_15, real_acc_9, real_macro_f1_9,
+    d_acc_15, d_acc_9, d_macro_f1_9, d_synthetic_acc_15
 
-Selisih terhadap `baseline_metrics.json` (Naive Bayes lama) ikut dicetak.
+Empat kolom `d_*` adalah selisih varian terhadap `baseline_metrics.json` (Naive
+Bayes lama) untuk metrik yang sama: `real_acc_15`, `real_acc_9`,
+`real_macro_f1_9`, dan `synthetic_acc_15`. Selisih yang sama juga dicetak ke
+stdout; kolomnya ada di CSV supaya checklist rencana bisa diaudit dari berkas,
+bukan dari log terminal yang hilang.
 
 Usage (dari direktori `ML/`):
 
@@ -102,6 +107,15 @@ GRID_COLUMNS = (
     "cv_real_acc_std",
     "synthetic_acc_15",
     "synthetic_acc_9",
+)
+
+#: Kolom selisih terhadap baseline dan metrik sumbernya. Urutannya menentukan
+#: urutan kolom di CSV (ditambahkan setelah metrik yang sudah ada).
+DELTA_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("d_acc_15", "real_acc_15"),
+    ("d_acc_9", "real_acc_9"),
+    ("d_macro_f1_9", "real_macro_f1_9"),
+    ("d_synthetic_acc_15", "synthetic_acc_15"),
 )
 
 
@@ -332,6 +346,23 @@ def print_baseline_deltas(rows: list[dict]) -> None:
         ]
         print(f"  {row['variant']:<18} " + ", ".join(deltas))
 
+
+def add_baseline_deltas(rows: list[dict]) -> list[dict]:
+    """Tambahkan kolom ``d_*`` ke setiap baris (varian minus baseline).
+
+    Metrik sumber diambil dari ``baseline_metrics.json``; bila berkas itu tidak
+    ada, tidak ada kolom yang ditambahkan dan tabel tetap ditulis apa adanya.
+    Nilai dibiarkan penuh (tanpa pembulatan) supaya CSV bisa dihitung ulang.
+    """
+    if not BASELINE_PATH.exists():
+        print(f"\n[baseline] {BASELINE_PATH.name} tidak ada; kolom d_* dilewati")
+        return rows
+    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    for row in rows:
+        for delta_key, metric_key in DELTA_COLUMNS:
+            if metric_key in row and metric_key in baseline:
+                row[delta_key] = row[metric_key] - baseline[metric_key]
+    return rows
 
 def synthetic_floor() -> float:
     """Lantai `synthetic_acc_15`: baseline dikurangi toleransi penurunan."""
@@ -629,6 +660,7 @@ def main() -> None:
         print_catalog_summary(rows)
         print_baseline_deltas(rows)
         report_gate(rows)
+        add_baseline_deltas(rows)
         pd.DataFrame(rows).to_csv(output, index=False)
         print(f"\nTabel ditulis ke {output}")
     else:
@@ -739,6 +771,7 @@ def main() -> None:
             print_catalog_summary(rows)
             print_baseline_deltas(rows)
             report_gate(rows)
+            add_baseline_deltas(rows)
             pd.DataFrame(rows).to_csv(output, index=False)
             print(f"\nTabel ditulis ke {output}")
             if abs(chosen_c - T.DEFAULT_PARAMS["C"]) > 1e-12:

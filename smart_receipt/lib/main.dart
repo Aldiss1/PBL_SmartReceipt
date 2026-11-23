@@ -85,8 +85,10 @@ class _SmartReceiptAppState extends State<SmartReceiptApp>
         // Item category classifier. `load()` is deliberately not awaited: the
         // splash must not wait for a ~4.9 MB asset, and `load()` never throws,
         // so a missing/corrupt asset just leaves `isReady` false and the item
-        // sheet keeps its manual category picker.
+        // sheet keeps its manual category picker. `lazy: false` starts the load
+        // at startup so the model is warm before the user can type.
         Provider<ItemClassifier>(
+          lazy: false,
           create: (_) => ItemClassifier()..load(),
         ),
       ],

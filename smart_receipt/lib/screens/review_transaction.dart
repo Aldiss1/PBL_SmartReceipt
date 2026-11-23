@@ -968,17 +968,25 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
   ///
   /// Saran sengaja dilewati saat mode edit: membuka item lama tidak boleh
   /// diam-diam mengubah kategorinya hanya karena namanya diketik ulang.
+  ///
+  /// Saat pengguna sudah memilih kategori sendiri, klasifikasi tetap dijalankan
+  /// tetapi hanya untuk petunjuk "perlu dicek": chip tidak boleh disentuh.
   void _onNameChanged(String _) {
     _suggestDebounce?.cancel();
-    if (_isEditing || _categoryTouched || widget.classifier == null) {
+    if (_isEditing || widget.classifier == null) {
       return;
     }
     _suggestDebounce = Timer(_suggestDelay, _applySuggestion);
   }
 
-  /// Menjalankan klasifikasi untuk isi field nama saat ini.
+  /// Menerapkan hasil klasifikasi untuk isi field nama saat ini.
+  ///
+  /// Chip hanya diisi bila pengguna belum memilih sendiri. Tebakan yang masih
+  /// di bawah ambang review tetap dipakai (chip `Lainnya` atau tebakan lama
+  /// bukan pilihan pengguna) sambil menampilkan "Kategori perlu dicek", supaya
+  /// chip tidak pernah bertentangan dengan nama yang sedang diketik.
   void _applySuggestion() {
-    if (!mounted || _categoryTouched) {
+    if (!mounted) {
       return;
     }
     final ItemClassifier? classifier = widget.classifier;
@@ -988,16 +996,18 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
 
     final SuggestedCategory? suggestion =
         suggestCategory(classifier, _name.text);
-    if (suggestion == null) {
-      if (_checkHint) {
-        setState(() => _checkHint = false);
-      }
-      return;
-    }
-
     setState(() {
+      if (suggestion == null) {
+        _checkHint = false;
+        if (!_categoryTouched) {
+          // Nama dikosongkan atau tidak menghasilkan prediksi: tebakan lama
+          // tidak boleh bertahan.
+          _category = kCategoryNameForId(kFallbackCategoryId);
+        }
+        return;
+      }
       _checkHint = suggestion.showCheckHint;
-      if (!suggestion.showCheckHint) {
+      if (!_categoryTouched) {
         // `label` adalah label model; state `_category` memakai nama kategori
         // aplikasi, jadi id-nya yang dipetakan.
         _category = kCategoryNameForId(suggestion.categoryId);

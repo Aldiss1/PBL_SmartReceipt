@@ -95,6 +95,7 @@ flutter:
   assets:
     - assets/model_kategori_linear.json
     - assets/text_normalization_id.json
+    - assets/katalog_produk.json
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

@@ -21,6 +21,16 @@ Usage (dari direktori `ML/`):
     # pilih C lewat cross-validation pada real_struk_train.csv, lalu bandingkan
     .venv/bin/python compare_models.py ... --c-grid
 
+    # ukur dampak lapisan katalog (katalog -> model) pada set uji
+    .venv/bin/python compare_models.py ... --use-catalog
+
+`--use-catalog` hanya **mengukur**, bukan memilih apa pun: untuk tiap baris uji
+struk asli, `CatalogMatcher.match` dicoba lebih dulu; bila cocok, kategori
+katalog dipakai, bila tidak, prediksi model. Kolom `real_acc_9_catalog`,
+`real_macro_f1_9_catalog`, dan `catalog_coverage` ditambahkan di samping angka
+tanpa katalog, sehingga keduanya bisa dibandingkan langsung pada model dan
+baris uji yang sama.
+
 Aturan pemilihan `C` (`--c-grid`, default `--select-on-cv`)
 ----------------------------------------------------------
 `real_struk_indonesia.csv` adalah **set uji**. Memilih `C` berdasarkan
@@ -54,6 +64,8 @@ from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import StratifiedKFold, train_test_split
 
 import training as T
+from catalog_lookup import DEFAULT_ASSET_PATH as CATALOG_ASSET_PATH
+from catalog_lookup import CatalogMatcher
 from preprocessing import TextPreprocessor
 from train_real_model import load_csv
 
@@ -78,6 +90,10 @@ METRIC_KEYS = (
     "real_acc_15",
     "real_acc_9",
     "real_macro_f1_9",
+    # Hanya terisi saat --use-catalog: urutan katalog -> model.
+    "real_acc_9_catalog",
+    "real_macro_f1_9_catalog",
+    "catalog_coverage",
 )
 
 GRID_COLUMNS = (
@@ -89,8 +105,19 @@ GRID_COLUMNS = (
 )
 
 
-def evaluate(model, synthetic_test: pd.DataFrame, real_test: pd.DataFrame | None) -> dict:
-    """Hitung metrik pada test sintetis dan (bila ada) test struk asli."""
+def evaluate(
+    model,
+    synthetic_test: pd.DataFrame,
+    real_test: pd.DataFrame | None,
+    matcher: CatalogMatcher | None = None,
+) -> dict:
+    """Hitung metrik pada test sintetis dan (bila ada) test struk asli.
+
+    Bila ``matcher`` diberikan, ``real_*`` juga dihitung untuk urutan
+    **katalog -> model**: setiap baris uji dicocokkan ke katalog lebih dulu
+    (teks mentah ``receipt_text``, dinormalkan sekali di dalam matcher); baris
+    yang cocok memakai kategori katalog, sisanya jatuh ke prediksi model.
+    """
     synthetic_pred = model.predict(synthetic_test["text"])
     synthetic_truth = synthetic_test["kategori"]
     row = {
@@ -126,7 +153,50 @@ def evaluate(model, synthetic_test: pd.DataFrame, real_test: pd.DataFrame | None
                 ),
             }
         )
+        if matcher is not None:
+            combined, hits = catalog_first_predictions(
+                matcher, real_test["receipt_text"], real_pred
+            )
+            row.update(
+                {
+                    "real_acc_9_catalog": float(
+                        accuracy_score(
+                            T.to_app_categories(real_truth),
+                            T.to_app_categories(combined),
+                        )
+                    ),
+                    "real_macro_f1_9_catalog": float(
+                        f1_score(
+                            T.to_app_categories(real_truth),
+                            T.to_app_categories(combined),
+                            average="macro",
+                        )
+                    ),
+                    "catalog_coverage": hits / len(real_test),
+                }
+            )
     return row
+
+
+def catalog_first_predictions(
+    matcher: CatalogMatcher, raw_texts, model_predictions
+) -> tuple[list[str], int]:
+    """Ganti prediksi model dengan kategori katalog bila katalog cocok.
+
+    Mengembalikan prediksi gabungan dan jumlah baris yang cocok (hit katalog).
+    Teks yang diberikan adalah ``receipt_text`` **mentah**; matcher menormalkan
+    sendiri, jadi jangan kirim kolom ``text`` yang sudah dinormalkan.
+    """
+    combined: list[str] = []
+    hits = 0
+    for raw, prediction in zip(raw_texts, model_predictions):
+        hit = matcher.match(raw)
+        if hit is None:
+            combined.append(prediction)
+        else:
+            hits += 1
+            combined.append(hit[0])
+    return combined, hits
 
 
 def fit_on_frame(
@@ -345,6 +415,22 @@ def report_gate(rows: list[dict]) -> bool:
     return passed
 
 
+def print_catalog_summary(rows: list[dict]) -> None:
+    """Cetak dampak katalog: real_acc_9 dan macro-F1-9 dengan vs tanpa katalog."""
+    if not rows or "real_acc_9_catalog" not in rows[0]:
+        return
+    print("\n[dampak katalog] urutan katalog -> model pada set uji struk asli:")
+    for row in rows:
+        print(
+            f"  {row['variant']:<18} "
+            f"real_acc_9 {row['real_acc_9']:.3f} -> {row['real_acc_9_catalog']:.3f} "
+            f"({row['real_acc_9_catalog'] - row['real_acc_9']:+.3f}), "
+            f"macro_f1_9 {row['real_macro_f1_9']:.3f} -> "
+            f"{row['real_macro_f1_9_catalog']:.3f}, "
+            f"coverage {row['catalog_coverage']:.3f}"
+        )
+
+
 def run_comparison(
     variants: list[tuple[str, object]],
     train: pd.DataFrame,
@@ -355,6 +441,7 @@ def run_comparison(
     real_test: pd.DataFrame | None,
     real_train: pd.DataFrame | None,
     args,
+    matcher: CatalogMatcher | None = None,
 ) -> list[dict]:
     """Latih setiap varian dengan resep produksi lalu ukur metriknya."""
     rows: list[dict] = []
@@ -371,7 +458,10 @@ def run_comparison(
             real_noise_copies=args.real_noise_copies,
             model_factory=factory,
         )
-        row = {"variant": label, **evaluate(model, synthetic_test, real_test)}
+        row = {
+            "variant": label,
+            **evaluate(model, synthetic_test, real_test, matcher),
+        }
         rows.append(row)
         print(
             f"  selesai {label} dalam {time.perf_counter() - started:.1f} detik",
@@ -391,6 +481,16 @@ def main() -> None:
         type=Path,
         default=None,
         help="Override tabel aturan preprocessing (default: assets/text_normalization_id.json)",
+    )
+    parser.add_argument(
+        "--use-catalog",
+        action="store_true",
+        help=(
+            "Ukur dampak lapisan katalog: tiap baris real-test dicocokkan ke "
+            "smart_receipt/assets/katalog_produk.json lebih dulu; baris yang "
+            "cocok memakai kategori katalog, sisanya prediksi model. Menambah "
+            "kolom real_acc_9_catalog, real_macro_f1_9_catalog, catalog_coverage."
+        ),
     )
     parser.add_argument("--noise-copies", type=int, default=T.DEFAULT_NOISE_COPIES)
     parser.add_argument(
@@ -447,6 +547,17 @@ def main() -> None:
         parser.error("--select-on-test hanya berlaku bersama --c-grid")
 
     preprocessor = TextPreprocessor(args.rules)
+    matcher = None
+    if args.use_catalog:
+        if not CATALOG_ASSET_PATH.exists():
+            parser.error(
+                f"{CATALOG_ASSET_PATH} tidak ada; bangun asetnya dulu dengan "
+                "catalog_lookup.build_catalog_asset"
+            )
+        matcher = CatalogMatcher(CATALOG_ASSET_PATH, preprocessor)
+        print(
+            f"[katalog] {len(matcher.entries)} entri dari {CATALOG_ASSET_PATH.name}"
+        )
     base = load_csv(args.base, preprocessor)
     train, validation, test = T.split_dataset(base, preprocessor)
 
@@ -512,8 +623,10 @@ def main() -> None:
             real_test,
             real_train,
             args,
+            matcher=matcher,
         )
         print_table(rows)
+        print_catalog_summary(rows)
         print_baseline_deltas(rows)
         report_gate(rows)
         pd.DataFrame(rows).to_csv(output, index=False)
@@ -573,7 +686,7 @@ def main() -> None:
                 "C": C,
                 "cv_real_acc_mean": cv_mean,
                 "cv_real_acc_std": cv_std,
-                **evaluate(model, test, real_test),
+                **evaluate(model, test, real_test, matcher),
             }
             grid_rows.append(row)
             print(
@@ -620,8 +733,10 @@ def main() -> None:
                 real_test,
                 real_train,
                 args,
+                matcher=matcher,
             )
             print_table(rows)
+            print_catalog_summary(rows)
             print_baseline_deltas(rows)
             report_gate(rows)
             pd.DataFrame(rows).to_csv(output, index=False)

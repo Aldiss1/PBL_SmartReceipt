@@ -2,22 +2,33 @@
 
 Menghasilkan tiga berkas:
 
-1. `smart_receipt/assets/eval_dataset_dummy.json`
-   Data evaluasi bawaan aplikasi (dipakai `shipped_model_test` dan layar
-   Analisis). Diambil dari split test yang belum pernah dilihat model.
+1. ``smart_receipt/assets/eval_dataset_dummy.json``
+   ``{"_comment": ..., "samples": [{raw, kategori, categoryId}, ...]}`` —
+   300 baris split **test** (belum pernah dilihat model), berimbang per label.
+   ``categoryId`` adalah id kategori aplikasi yang diturunkan dari label model
+   lewat ``label_to_category_id`` artefak, jadi ia adalah kebenaran dasar yang
+   dibandingkan uji gate akurasi.
 
-2. `smart_receipt/test/fixtures/preprocessing_parity.json`
-   Pasangan (teks mentah, hasil `TextPreprocessor.normalize`). Uji Dart gagal
-   bila `IndonesianTextPreprocessor` menyimpang dari versi Python.
+2. ``smart_receipt/test/fixtures/preprocessing_parity.json``
+   ``{"_comment": ..., "cases": [{raw, expected}, ...]}`` — pasangan (teks
+   mentah, hasil ``TextPreprocessor.normalize``). Uji Dart gagal bila
+   ``IndonesianTextPreprocessor`` menyimpang dari versi Python.
 
-3. `smart_receipt/test/fixtures/model_parity_predictions.json`
-   Prediksi mesin Python (dari JSON model, bukan dari scikit-learn) untuk teks
-   yang sama. Uji Dart wajib menghasilkan label + margin identik, sehingga
-   kesalahan vektorisasi di Dart tidak bisa lolos diam-diam.
+3. ``smart_receipt/test/fixtures/model_parity_predictions.json``
+   ``{"_comment": ..., "cases": [{raw, source, topLabel, categoryId,
+   confidence, needsReview}, ...]}`` — keluaran **orkestrator**
+   ``ItemClassifier.classify`` versi Python, bukan hanya model: normalisasi ->
+   katalog -> model -> fallback. ``export_linear.replay`` adalah oracle model
+   dan ``catalog_lookup.CatalogMatcher`` oracle katalog; keduanya menerima teks
+   **mentah** supaya masing-masing menormalkan tepat sekali, persis seperti
+   ``ItemClassifier`` di Dart (yang menormalkan sekali lalu memberi teks
+   ternormalisasi ke katalog dan ekstraktor fitur).
 
-Jalankan setelah `train_real_model.py`:
+Jalankan setelah ``train_real_model.py``::
 
     python make_fixtures.py
+
+``--only-preprocessing`` hanya menulis berkas (2), tanpa memuat model.
 """
 
 from __future__ import annotations
@@ -31,13 +42,19 @@ from pathlib import Path
 import pandas as pd
 
 import training as T
+from catalog_lookup import CatalogMatcher
+from export_linear import replay
 from preprocessing import TextPreprocessor
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent
 APP = PROJECT / "smart_receipt"
 
-MODEL_JSON = HERE / "model_kategori_produk.json"
+#: Artefak yang benar-benar dikirim ke aplikasi. Fixture paritas harus
+#: mendeskripsikan berkas inilah (bukan salinan ``ML/`` yang bisa menyimpang),
+#: karena uji Dart memuat aset yang sama dari ``assets/``.
+MODEL_JSON = APP / "assets" / "model_kategori_linear.json"
+CATALOG_JSON = APP / "assets" / "katalog_produk.json"
 BASE_CSV = HERE / "Dataset_SmartReceipt_Sintetis.csv"
 EVAL_ASSET = APP / "assets" / "eval_dataset_dummy.json"
 FIXTURES = APP / "test" / "fixtures"
@@ -63,83 +80,115 @@ ADVERSARIAL_RAW = [
     "“Sabun”", "sabun sabun", "***",
 ]
 
+#: Kasus adversarial untuk fixture paritas **orkestrator** (bukan sekadar
+#: normalisasi). Setiap baris menyentuh cabang keputusan yang berbeda:
+#:
+#: * ``''``/``'***'``/``'   '``/``'12345'``/emoji -> fallback (normalisasi kosong),
+#: * ``'BERAS RAMOS 5KG'``/``'TEH KOTAK'``/``'PLASTIK 25'``/``'aqua club 600ml'``
+#:   -> jalur katalog (exact),
+#: * ``'AQUA 600ML'``/``'mie instan goreng'``/``'SEPATU SNEAKERS'``/``'kapal api'``
+#:   -> jalur model (tanpa hit katalog),
+#: * ``'xyzzy'`` -> model dengan confidence di bawah ambang (needsReview true),
+#: * tab/newline, nominal rupiah, singkatan, 500 karakter, dan unicode -> tepi
+#:   normalisasi + ekstraktor fitur.
+#:
+#: Dedup berdasarkan ``raw`` terhadap 300 sampel supaya tidak ada baris ganda.
+PARITY_ADVERSARIAL_RAW = [
+    "",
+    "***",
+    "   ",
+    "12345",
+    "AQUA 600ML",
+    "BERAS RAMOS 5KG",
+    "TEH KOTAK",
+    "PLASTIK 25",
+    "mie instan goreng",
+    "SEPATU SNEAKERS",
+    "🛒🧾💸",
+    ("mie instan goreng " * 32)[:500],
+    "SABUN\tLIFEBUOY\n2 pcs",
+    "Rp 15.000 Sabun",
+    "INDOMIE GR RENDANG 9",
+    "bulgogi rice premium",
+    "xyzzy",
+    "aqua club 600ml",
+    "sabun lifebuoy",
+    "kapal api",
+]
+
 
 # ---------------------------------------------------------------------------
-# Peniru mesin inferensi Dart (`TfidfNaiveBayesEngine`)
+# Oracle orkestrator (padanan `ItemClassifier.classify` di Dart)
 # ---------------------------------------------------------------------------
-class DartEngineReplica:
-    """Replika 1:1 `tfidf_classifier.dart`, membaca JSON hasil ekspor.
+def _argmax(values) -> int:
+    """Indeks nilai terbesar; seri dipecah oleh indeks terkecil.
 
-    Sengaja tidak memakai scikit-learn: yang diuji adalah kecocokan angka yang
-    benar-benar tersimpan di JSON (sudah dibulatkan 4-5 desimal), bukan model
-    Python aslinya.
+    Sama dengan ``numpy.argmax`` dan dengan pengurutan Dart di
+    ``LinearClassifier.predict`` yang memecah seri menurut indeks kelas.
     """
+    best = 0
+    for index in range(1, len(values)):
+        if values[index] > values[best]:
+            best = index
+    return best
 
-    def __init__(self, payload: dict):
-        self.classes = list(payload["classes"])
-        self.vocab = {k: int(v) for k, v in payload["vocabulary"].items()}
-        self.idf = [float(x) for x in payload["idf"]]
-        self.prior = [float(x) for x in payload["class_log_prior"]]
-        self.flp = [[float(x) for x in row] for row in payload["feature_log_prob"]]
-        self.min_n, self.max_n = (int(x) for x in payload["ngram_range"])
-        self.review_margin = float(payload["review_margin"])
-        self.fallback = payload["fallback_label"]
 
-    def char_ngrams(self, text: str) -> list[str]:
-        grams: list[str] = []
-        for word in text.lower().split():
-            padded = f" {word} "
-            for n in range(self.min_n, self.max_n + 1):
-                if len(padded) < n:
-                    continue
-                for i in range(len(padded) - n + 1):
-                    grams.append(padded[i : i + n])
-        return grams
+def _case(
+    raw: str,
+    source: str,
+    top_label: str,
+    category_id: int,
+    confidence: float,
+    needs_review: bool,
+) -> dict:
+    """Satu kasus paritas dengan urutan kunci yang stabil di berkas."""
+    return {
+        "raw": raw,
+        "source": source,
+        "topLabel": top_label,
+        "categoryId": int(category_id),
+        "confidence": float(confidence),
+        "needsReview": bool(needs_review),
+    }
 
-    def vectorize(self, text: str) -> dict[int, float]:
-        counts: Counter[str] = Counter(self.char_ngrams(text))
-        weighted: dict[int, float] = {}
-        for term, count in counts.items():
-            index = self.vocab.get(term)
-            if index is None:
-                continue
-            weighted[index] = weighted.get(index, 0.0) + (
-                1 + math.log(count)
-            ) * self.idf[index]
-        total = sum(v * v for v in weighted.values())
-        if total <= 0:
-            return {}
-        norm = math.sqrt(total)
-        return {i: v / norm for i, v in weighted.items()}
 
-    def decision_scores(self, vector: dict[int, float]) -> list[float]:
-        return [
-            self.prior[c] + sum(v * self.flp[c][i] for i, v in vector.items())
-            for c in range(len(self.classes))
-        ]
+def classify_expected(
+    payload: dict,
+    preprocessor: TextPreprocessor,
+    catalog: CatalogMatcher,
+    raw: str,
+) -> dict:
+    """Tiru ``ItemClassifier.classify`` memakai oracle Python.
 
-    def predict(self, text: str) -> dict:
-        vector = self.vectorize(text)
-        if not vector:
-            return {
-                "label": self.fallback,
-                "margin": 0.0,
-                "confidence": 0.0,
-                "categoryId": 9,
-            }
-        scores = self.decision_scores(vector)
-        order = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
-        margin = scores[order[0]] - scores[order[1]] if len(scores) > 1 else math.inf
-        needs_review = margin < self.review_margin
-        others = len(self.classes) - 1
-        confidence = 1.0 / (1.0 + others * math.exp(-margin)) if math.isfinite(margin) else 1.0
-        return {
-            "label": self.fallback if needs_review else self.classes[order[0]],
-            "topLabel": self.classes[order[0]],
-            "margin": margin,
-            "confidence": confidence,
-            "categoryId": T.LABEL_TO_CATEGORY_ID.get(self.classes[order[0]], 9),
-        }
+    Urutannya **persis** sama dengan Dart:
+
+    1. normalisasi sekali — kosong berarti fallback,
+    2. katalog (``CatalogMatcher.match``, yang menormalkan sendiri),
+    3. model (``export_linear.replay``, yang juga menormalkan sendiri),
+    4. tidak ada yang siap -> fallback.
+
+    ``raw`` diteruskan apa adanya ke katalog dan model; **jangan** menormalkan
+    lebih dulu lalu memberi hasilnya ke keduanya, karena itu menormalkan dua
+    kali dan bisa menyimpang dari Dart.
+    """
+    fallback_label = payload.get("fallback_label", "Perlu Review")
+    label_to_category_id = payload.get("label_to_category_id", {})
+    normalized = preprocessor.normalize(raw)
+    if not normalized:
+        return _case(raw, "fallback", fallback_label, 9, 0.0, True)
+
+    hit = catalog.match(raw)
+    if hit is not None:
+        label, category_id, score = hit
+        return _case(raw, "catalog", label, category_id, score, False)
+
+    probabilities = replay(payload, raw)
+    top = _argmax(probabilities)
+    top_label = payload["classes"][top]
+    confidence = float(probabilities[top])
+    category_id = int(label_to_category_id.get(top_label, 9))
+    needs_review = confidence < float(payload["review_threshold"])
+    return _case(raw, "model", top_label, category_id, confidence, needs_review)
 
 
 # ---------------------------------------------------------------------------
@@ -210,6 +259,28 @@ def write_preprocessing_fixture(
     )
 
 
+def _assert_empty_vector_always_reviewed(payload: dict) -> None:
+    """Pastikan aturan ``!hasFeatures`` Dart tidak bisa mengubah hasil.
+
+    ``ItemClassifier`` menandai review bila vektor fitur kosong **atau**
+    confidence di bawah ambang, sedangkan oracle di sini hanya memakai ambang.
+    Keduanya identik selama ``softmax(intercept)`` top-1 selalu di bawah ambang
+    (vektor kosong -> skor = intercept). Assertion ini menjaga invarian itu bila
+    artefak diganti, alih-alih membiarkan fixture diam-diam menyimpang.
+    """
+    intercept = [float(value) for value in payload["intercept"]]
+    top = max(intercept)
+    exps = [math.exp(value - top) for value in intercept]
+    peak = max(exps) / sum(exps)
+    threshold = float(payload["review_threshold"])
+    if peak >= threshold:
+        raise AssertionError(
+            "softmax(intercept) top-1 = "
+            f"{peak:.6f} >= review_threshold {threshold:.6f}: aturan "
+            "!hasFeatures di Dart bisa berbeda dari oracle; tangani eksplisit"
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -230,23 +301,37 @@ def main() -> None:
         return
 
     payload = json.loads(MODEL_JSON.read_text(encoding="utf-8"))
-    engine = DartEngineReplica(payload)
+    catalog = CatalogMatcher(CATALOG_JSON, preprocessor)
+    _assert_empty_vector_always_reviewed(payload)
+
+    label_to_category_id = {
+        str(label): int(value)
+        for label, value in payload["label_to_category_id"].items()
+    }
 
     # --- 1. Dataset evaluasi aplikasi --------------------------------------
+    eval_samples = [
+        {
+            "raw": sample["text"],
+            "kategori": sample["label"],
+            "categoryId": label_to_category_id.get(sample["label"], 9),
+        }
+        for sample in samples
+    ]
     EVAL_ASSET.write_text(
         json.dumps(
             {
                 "_comment": (
-                    "Data evaluasi untuk model TF-IDF + Naive Bayes yang dikirim "
-                    "ke aplikasi. Diambil dari split test Dataset_SmartReceipt_"
-                    "Sintetis.csv (produk tidak pernah dilihat model, duplikat "
-                    "verbatim terhadap train sudah dibuang). `text` adalah teks "
-                    "MENTAH seperti keluaran OCR; aplikasi menerapkan "
-                    "IndonesianTextPreprocessor sebelum memprediksi karena model "
-                    "bertanda preprocessing=flutter_id_v1. Dibangkitkan oleh "
-                    "ML/make_fixtures.py."
+                    "Data evaluasi gate akurasi aset. Diambil dari split TEST "
+                    "Dataset_SmartReceipt_Sintetis.csv (produk tidak pernah "
+                    "dilihat model, duplikat verbatim terhadap train sudah "
+                    "dibuang), berimbang per label. `raw` adalah teks MENTAH "
+                    "seperti keluaran OCR; aplikasi menormalkannya sendiri "
+                    "sebelum memprediksi. `categoryId` adalah kebenaran dasar: "
+                    "id kategori aplikasi dari `label_to_category_id` artefak "
+                    "model. Dibangkitkan oleh ML/make_fixtures.py."
                 ),
-                "samples": samples,
+                "samples": eval_samples,
             },
             ensure_ascii=False,
             indent=1,
@@ -254,37 +339,45 @@ def main() -> None:
         + "\n",
         encoding="utf-8",
     )
-    print(f"{EVAL_ASSET.relative_to(PROJECT)}: {len(samples)} sampel")
+    print(f"{EVAL_ASSET.relative_to(PROJECT)}: {len(eval_samples)} sampel")
 
-    # --- 2 & 3. Fixture paritas -------------------------------------------
-    FIXTURES.mkdir(parents=True, exist_ok=True)
+    # --- 2. Fixture paritas preprocessing ---------------------------------
     parity_rows = samples[:PARITY_SAMPLES]
-
     write_preprocessing_fixture(preprocessor, parity_rows)
 
-    prediction_rows = []
+    # --- 3. Fixture paritas orkestrator -----------------------------------
+    prediction_rows: list[dict] = []
+    seen_raw: set[str] = set()
     for row in parity_rows:
-        normalized = preprocessor.normalize(row["text"])
-        result = engine.predict(normalized)
+        raw = row["text"]
+        if raw in seen_raw:
+            continue
+        seen_raw.add(raw)
         prediction_rows.append(
-            {
-                "text": normalized,
-                "label": result["label"],
-                "topLabel": result["topLabel"],
-                "categoryId": result["categoryId"],
-                "margin": round(result["margin"], 6),
-                "confidence": round(result["confidence"], 6),
-            }
+            classify_expected(payload, preprocessor, catalog, raw)
         )
+    sampled_count = len(prediction_rows)
+    for raw in PARITY_ADVERSARIAL_RAW:
+        if raw in seen_raw:
+            continue
+        seen_raw.add(raw)
+        prediction_rows.append(
+            classify_expected(payload, preprocessor, catalog, raw)
+        )
+
     (FIXTURES / "model_parity_predictions.json").write_text(
         json.dumps(
             {
                 "_comment": (
-                    "Dibangkitkan ML/make_fixtures.py dari model_kategori_produk"
-                    ".json. `text` sudah dipreprocess. Dart wajib menghasilkan "
-                    "label, categoryId, dan margin yang sama persis."
+                    "Dibangkitkan ML/make_fixtures.py dari aset yang dikirim "
+                    "(model_kategori_linear.json + katalog_produk.json). Tiap "
+                    "kasus adalah keluaran LENGKAP ItemClassifier.classify: "
+                    "normalisasi -> katalog -> model -> fallback. `source` "
+                    "adalah catalog|model|fallback; `confidence` adalah skor "
+                    "katalog atau probabilitas softmax top-1; `needsReview` "
+                    "mengikuti ambang review artefak. Dart wajib mencocokkan "
+                    "kelima medan, bukan hanya label."
                 ),
-                "reviewMargin": engine.review_margin,
                 "cases": prediction_rows,
             },
             ensure_ascii=False,
@@ -293,19 +386,40 @@ def main() -> None:
         + "\n",
         encoding="utf-8",
     )
-    print(f"model_parity_predictions.json: {len(prediction_rows)} kasus")
+    print(
+        f"model_parity_predictions.json: {len(prediction_rows)} kasus "
+        f"({sampled_count} sampel + {len(prediction_rows) - sampled_count} adversarial)"
+    )
 
-    # --- Ringkasan ---------------------------------------------------------
+    # --- Ringkasan gate akurasi -------------------------------------------
+    predictions = [
+        classify_expected(payload, preprocessor, catalog, sample["raw"])
+        for sample in eval_samples
+    ]
     correct = sum(
         1
-        for row, sample in zip(prediction_rows, parity_rows)
-        if row["label"] == sample["label"]
+        for prediction, sample in zip(predictions, eval_samples)
+        if prediction["categoryId"] == sample["categoryId"]
     )
+    accepted = [
+        (prediction, sample)
+        for prediction, sample in zip(predictions, eval_samples)
+        if not prediction["needsReview"]
+    ]
+    accepted_correct = sum(
+        1
+        for prediction, sample in accepted
+        if prediction["categoryId"] == sample["categoryId"]
+    )
+    total = len(eval_samples)
     print(
-        f"akurasi fixture (label setelah review gating): "
-        f"{correct}/{len(prediction_rows)} = {correct / len(prediction_rows):.1%}"
+        f"gate: accuracy={correct}/{total}={correct / total:.1%} "
+        f"coverage={len(accepted)}/{total}={len(accepted) / total:.1%} "
+        f"accuracy_accepted={accepted_correct}/{len(accepted)}="
+        f"{(accepted_correct / len(accepted) if accepted else 0.0):.1%}"
     )
-    print("label distribution:", dict(Counter(s["label"] for s in samples)))
+    print("source distribution:", dict(Counter(p["source"] for p in predictions)))
+    print("label distribution:", dict(Counter(s["kategori"] for s in eval_samples)))
 
 
 if __name__ == "__main__":

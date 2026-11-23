@@ -1,0 +1,215 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_receipt/ml/item_classifier.dart';
+import 'package:smart_receipt/models/categories.dart';
+
+/// Aset dibaca sekali dari disk: model 4,9 MB, jadi mendekode ulang di setiap
+/// test hanya memperlambat suite tanpa menguji apa pun yang baru.
+late Map<String, dynamic> _model;
+late Map<String, dynamic> _catalog;
+late Map<String, dynamic> _rules;
+
+Map<String, dynamic> _readJson(String path) =>
+    jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+
+/// Memuat classifier dari isi aset yang sudah didekode, tanpa `rootBundle`.
+///
+/// Parameter yang tidak diisi memakai aset asli; test degradasi mengirim
+/// salinan yang dirusak agar tidak mengubah fixture bersama.
+Future<ItemClassifier> _loaded({
+  Map<String, dynamic>? model,
+  Map<String, dynamic>? catalog,
+  Map<String, dynamic>? rules,
+}) async {
+  final ItemClassifier classifier = ItemClassifier();
+  await classifier.loadFromJson(
+    modelJson: model ?? _model,
+    catalogJson: catalog ?? _catalog,
+    rulesJson: rules ?? _rules,
+  );
+  return classifier;
+}
+
+void main() {
+  // Diperlukan agar `rootBundle` di `load()` bisa membaca aset pada test ini.
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() {
+    _model = _readJson(ItemClassifier.modelAsset);
+    _catalog = _readJson(ItemClassifier.catalogAsset);
+    _rules = _readJson(ItemClassifier.rulesAsset);
+  });
+
+  group('katalog', () {
+    test('produk katalog dikenali tanpa model', () async {
+      final ItemClassifier c = await _loaded();
+      final ItemPrediction p = c.classify('BERAS RAMOS 5KG');
+
+      // 'BERAS RAMOS 5KG' -> 'beras ramos', entri katalog persis.
+      expect(p.source, ItemPredictionSource.catalog);
+      expect(p.topLabel, 'Makanan');
+      expect(p.categoryId, 1);
+      expect(p.confidence, 1.0);
+      expect(p.needsReview, isFalse);
+    });
+
+    test('produk katalog minuman memakai id katalog', () async {
+      final ItemClassifier c = await _loaded();
+      final ItemPrediction p = c.classify('TEH KOTAK');
+
+      // 'TEH KOTAK' -> 'teh kotak', entri katalog persis.
+      expect(p.source, ItemPredictionSource.catalog);
+      expect(p.topLabel, 'Minuman');
+      expect(p.categoryId, 2);
+      expect(p.needsReview, isFalse);
+    });
+
+    test('AQUA 600ML bukan hit katalog, jadi jatuh ke model', () async {
+      // 'AQUA 600ML' -> 'air mineral', dan aset katalog tidak punya entri
+      // bernama tepat 'air mineral' (hanya 'air mineral club', 'air minerale',
+      // 'air mineral air minerale'). Ini mengunci perilaku aset yang dikirim.
+      final ItemClassifier c = await _loaded();
+      final ItemPrediction p = c.classify('AQUA 600ML');
+
+      expect(p.source, ItemPredictionSource.model);
+      expect(p.topLabel, 'Minuman');
+      expect(p.categoryId, 2);
+      expect(p.needsReview, isFalse);
+    });
+  });
+
+  group('fallback', () {
+    test('teks kosong setelah normalisasi jatuh ke fallback', () async {
+      final ItemClassifier c = await _loaded();
+      final ItemPrediction p = c.classify('***');
+
+      expect(p.source, ItemPredictionSource.fallback);
+      expect(p.topLabel, 'Perlu Review');
+      expect(p.categoryId, kFallbackCategoryId);
+      expect(p.confidence, 0.0);
+      expect(p.needsReview, isTrue);
+    });
+
+    test('string kosong jatuh ke fallback', () async {
+      final ItemClassifier c = await _loaded();
+      final ItemPrediction p = c.classify('');
+
+      expect(p.source, ItemPredictionSource.fallback);
+      expect(p.categoryId, kFallbackCategoryId);
+      expect(p.needsReview, isTrue);
+    });
+  });
+
+  group('model', () {
+    test('label tak dikenal jatuh ke Lainnya, bukan melempar', () async {
+      final ItemClassifier c = await _loaded();
+      final ItemPrediction p = c.classify('bulgogi rice premium');
+
+      expect(p.source, ItemPredictionSource.model);
+      expect(p.categoryId, inInclusiveRange(1, 9));
+    });
+
+    test('categoryId prediksi model dibaca dari label_to_category_id', () async {
+      // 'sepatu sneakers' tidak ada di katalog, jadi model yang memutuskan.
+      // Model memberi label 'Pakaian & Fashion'; tabel model memetakannya ke 8,
+      // sedangkan kCategoryIdForName hanya mengenal 'Pakaian' dan akan
+      // mengembalikan 9. Test ini menjaga paritas dengan oracle Python.
+      final ItemClassifier c = await _loaded();
+      final ItemPrediction p = c.classify('sepatu sneakers');
+
+      expect(p.source, ItemPredictionSource.model);
+      expect(p.topLabel, 'Pakaian & Fashion');
+      expect(p.categoryId, 8);
+      expect(p.needsReview, isFalse);
+
+      // Bukti bahwa peta model memang berbeda dari daftar kategori aplikasi.
+      expect(kCategoryIdForName('Pakaian & Fashion'), kFallbackCategoryId);
+    });
+
+    test('tanpa katalog model tetap bekerja', () async {
+      final ItemClassifier c = await _loaded();
+      c.detachCatalogForTest();
+      final ItemPrediction p = c.classify('mie instan goreng');
+
+      expect(p.source, ItemPredictionSource.model);
+      expect(p.topLabel, 'Makanan');
+      expect(p.categoryId, 1);
+      expect(p.needsReview, isFalse);
+    });
+
+    test('katalog rusak tidak mematikan model', () async {
+      final ItemClassifier c = await _loaded();
+      c.detachCatalogForTest();
+      expect(c.isReady, isTrue);
+    });
+  });
+
+  group('degradasi per komponen', () {
+    test('model rusak: isReady false, classify fallback, tidak melempar',
+        () async {
+      final Map<String, dynamic> broken = Map<String, dynamic>.of(_model)
+        ..remove('coef');
+      final ItemClassifier c = await _loaded(model: broken);
+
+      expect(c.isReady, isFalse);
+      final ItemPrediction p = c.classify('mie instan goreng');
+      expect(p.source, ItemPredictionSource.fallback);
+      expect(p.categoryId, kFallbackCategoryId);
+      expect(p.needsReview, isTrue);
+
+      // Tanpa model yang siap, katalog pun tidak dipakai: aplikasi harus
+      // menampilkan jalur review manual.
+      expect(c.classify('BERAS RAMOS 5KG').source, ItemPredictionSource.fallback);
+    });
+
+    test('katalog rusak: isReady tetap true dan model dipakai', () async {
+      final ItemClassifier c = await _loaded(catalog: <String, dynamic>{});
+      final ItemPrediction p = c.classify('mie instan goreng');
+
+      expect(c.isReady, isTrue);
+      expect(p.source, ItemPredictionSource.model);
+      expect(p.topLabel, 'Makanan');
+      expect(p.categoryId, 1);
+    });
+
+    test('aturan rusak: isReady tetap true dan klasifikasi tetap jalan',
+        () async {
+      final ItemClassifier c = await _loaded(rules: <String, dynamic>{});
+      final ItemPrediction p = c.classify('mie instan goreng');
+
+      expect(c.isReady, isTrue);
+      expect(p.source, ItemPredictionSource.model);
+      expect(p.topLabel, 'Makanan');
+    });
+  });
+
+  group('ketahanan', () {
+    test('classify tidak melempar untuk input panjang dan non-ASCII', () async {
+      final ItemClassifier c = await _loaded();
+      final String longLine =
+          List<String>.filled(500, 'mie instan goreng').join(' ');
+
+      expect(() => c.classify(longLine), returnsNormally);
+      expect(() => c.classify('Kaos Kaki Ünïcode 日本語'), returnsNormally);
+      expect(c.classify('Kaos Kaki Ünïcode 日本語').categoryId,
+          inInclusiveRange(1, 9));
+    });
+
+    test('load membaca ketiga aset dari bundle dan siap dipakai', () async {
+      final ItemClassifier c = ItemClassifier();
+
+      expect(await c.load(), isTrue);
+      expect(c.isReady, isTrue);
+      expect(c.classify('BERAS RAMOS 5KG').source, ItemPredictionSource.catalog);
+    });
+
+    test('classify sebelum load mengembalikan fallback', () {
+      final ItemPrediction p = ItemClassifier().classify('mie instan goreng');
+
+      expect(p.source, ItemPredictionSource.fallback);
+      expect(p.categoryId, kFallbackCategoryId);
+    });
+  });
+}

@@ -24,21 +24,26 @@ from __future__ import annotations
 import json
 import random
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
 
+from features import build_features
 from preprocessing import PREPROCESSING_VERSION, TextPreprocessor
 
 SEED = 42
 
-#: Konfigurasi terpilih dari grid tuning pada data validasi (notebook §4).
-#: Notebook memilih ini lewat grid; CLI memakainya sebagai default, sehingga
-#: keduanya menghasilkan artefak yang sama.
-DEFAULT_PARAMS: dict = {"ngram": (2, 5), "alpha": 0.01, "fit_prior": False}
+#: Konfigurasi pengklasifikasi terpilih. `C` berasal dari grid Task 3
+#: (`compare_models.py --c-grid`, C ∈ {0.5, 1, 2, 4, 8}): nilai dengan
+#: `real_acc_9` tertinggi yang tidak menurunkan `synthetic_acc_15` lebih dari
+#: 0,01 terhadap baseline Naive Bayes (0,721). Ubah di sini agar CLI dan
+#: notebook memakai konfigurasi yang sama.
+DEFAULT_PARAMS: dict = {"C": 0.5, "max_iter": 3000}
 
 #: Jumlah salinan ber-noise per baris latih. Augmentasi hanya untuk training.
 DEFAULT_NOISE_COPIES = 6
@@ -219,25 +224,86 @@ def exclude_products(frame: pd.DataFrame, forbidden: set[str]) -> pd.DataFrame:
 # Model
 # ---------------------------------------------------------------------------
 def build_model(
-    ngram: tuple[int, int] = (2, 4),
-    alpha: float = 0.01,
-    fit_prior: bool = False,
-    max_features: int = 20000,
+    C: float = DEFAULT_PARAMS["C"],
+    max_iter: int = DEFAULT_PARAMS["max_iter"],
 ) -> Pipeline:
+    """Regresi logistik multinomial (softmax) di atas fitur union.
+
+    Fitur berasal dari `features.build_features()`: blok `word` (1–2 gram) dan
+    `char_wb` (2–5 gram), masing-masing berbobot 1/akar(2). Nama langkah
+    (`features`, `clf`) adalah kontrak dengan eksportir JSON.
+    """
+    return Pipeline(
+        [
+            ("features", build_features()),
+            (
+                "clf",
+                LogisticRegression(C=C, max_iter=max_iter, solver="lbfgs"),
+            ),
+        ]
+    )
+
+
+def build_nb_model() -> Pipeline:
+    """Resep Naive Bayes lama, apa adanya — pembanding di laporan.
+
+    Ini konfigurasi produksi sebelum Task 3: `char_wb` 2–5 gram, 20.000 fitur,
+    `sublinear_tf`, `alpha=0.01`, `fit_prior=False`. Dipakai hanya oleh
+    `MODEL_VARIANTS["nb_char"]`, tidak pernah diekspor.
+    """
     return Pipeline(
         [
             (
                 "tfidf",
                 TfidfVectorizer(
                     analyzer="char_wb",
-                    ngram_range=ngram,
+                    ngram_range=(2, 5),
                     sublinear_tf=True,
-                    max_features=max_features,
+                    max_features=20000,
                 ),
             ),
-            ("nb", MultinomialNB(alpha=alpha, fit_prior=fit_prior)),
+            ("nb", MultinomialNB(alpha=0.01, fit_prior=False)),
         ]
     )
+
+
+def build_lr_char_model() -> Pipeline:
+    """LR di atas `char_wb` saja — pembanding, bukan konfigurasi produksi.
+
+    Memisahkan sumbangan fitur union dari sumbangan pengklasifikasi: bila
+    `lr_char` ≈ `lr_union`, kenaikan akurasi datang dari LR; bila `lr_union`
+    jauh lebih tinggi, fitur `word` yang berperan.
+    """
+    return Pipeline(
+        [
+            (
+                "tfidf",
+                TfidfVectorizer(
+                    analyzer="char_wb",
+                    ngram_range=(2, 5),
+                    sublinear_tf=True,
+                    max_features=20000,
+                ),
+            ),
+            (
+                "clf",
+                LogisticRegression(
+                    C=DEFAULT_PARAMS["C"],
+                    max_iter=DEFAULT_PARAMS["max_iter"],
+                    solver="lbfgs",
+                ),
+            ),
+        ]
+    )
+
+
+#: Varian untuk tabel perbandingan di `compare_models.py`. Bukan artefak
+#: produksi: hanya `lr_union` (alias `build_model`) yang diekspor.
+MODEL_VARIANTS: dict[str, Callable[[], Pipeline]] = {
+    "nb_char": build_nb_model,
+    "lr_char": build_lr_char_model,
+    "lr_union": build_model,
+}
 
 
 def fit_eval_model(
@@ -250,6 +316,7 @@ def fit_eval_model(
     seed: int = 1,
     real_train: pd.DataFrame | None = None,
     real_noise_copies: int = DEFAULT_REAL_NOISE_COPIES,
+    model_factory: Callable[[], Pipeline] | None = None,
 ) -> Pipeline:
     """Model untuk pelaporan metrik: dilatih pada train (+ katalog bersih) saja.
 
@@ -257,6 +324,10 @@ def fit_eval_model(
     dilatih agar metrik pada `--real-test` mengukur generalisasi ke struk yang
     belum pernah dilihat, bukan mengukur model yang tidak pernah melihat struk
     asli sama sekali.
+
+    `model_factory` hanya dipakai `compare_models.py` untuk melatih varian
+    pembanding pada data latih yang persis sama. Default `None` memakai
+    `build_model(**params)` seperti biasa.
     """
     params = {**DEFAULT_PARAMS, **(params or {})}
     parts = [augment(train, preprocessor, n_noisy=n_noisy, seed=seed)]
@@ -267,7 +338,8 @@ def fit_eval_model(
         catalog_prepared = prepare(catalog, preprocessor)
         parts.append(exclude_products(catalog_prepared, held_out_products or set()))
     training = pd.concat(parts, ignore_index=True)
-    return build_model(**params).fit(training["text"], training["kategori"])
+    model = model_factory() if model_factory is not None else build_model(**params)
+    return model.fit(training["text"], training["kategori"])
 
 
 def _real_training_parts(

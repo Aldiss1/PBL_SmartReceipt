@@ -78,15 +78,8 @@ def main() -> None:
         help="Override tabel aturan preprocessing (default: assets/text_normalization_id.json)",
     )
     parser.add_argument("--output", type=Path, default=Path("model_kategori_produk.json"))
-    parser.add_argument(
-        "--ngram", type=int, nargs=2, default=list(T.DEFAULT_PARAMS["ngram"])
-    )
-    parser.add_argument("--alpha", type=float, default=T.DEFAULT_PARAMS["alpha"])
-    parser.add_argument(
-        "--fit-prior",
-        action=argparse.BooleanOptionalAction,
-        default=T.DEFAULT_PARAMS["fit_prior"],
-    )
+    parser.add_argument("--C", type=float, default=T.DEFAULT_PARAMS["C"])
+    parser.add_argument("--max-iter", type=int, default=T.DEFAULT_PARAMS["max_iter"])
     parser.add_argument("--noise-copies", type=int, default=T.DEFAULT_NOISE_COPIES)
     parser.add_argument(
         "--real-noise-copies",
@@ -106,9 +99,8 @@ def main() -> None:
 
     preprocessor = TextPreprocessor(args.rules)
     params = {
-        "ngram": tuple(args.ngram),
-        "alpha": args.alpha,
-        "fit_prior": args.fit_prior,
+        "C": args.C,
+        "max_iter": args.max_iter,
     }
 
     base = load_csv(args.base, preprocessor)

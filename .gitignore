@@ -12,5 +12,9 @@ ML/*.joblib
 ML/.venv/
 ML/.cord_cache/
 
-# Set held-out untuk evaluasi OCR (tidak di-commit)
-/test_assets/struk/heldout*/
+# Set held-out untuk evaluasi OCR (tidak di-commit). Pola diawali `**/` karena
+# set tinggal di `smart_receipt/test_assets/struk/`, bukan di
+# `test_assets/struk/` pada akar repo. Pola lama
+# (`/test_assets/struk/heldout*/`) berakar di akar repo sehingga tidak pernah
+# cocok, dan set A-E tetap terlihat sebagai untracked oleh `git status`.
+**/test_assets/struk/heldout*/

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'ml/item_classifier.dart';
 import 'theme/app_colors.dart';
 import 'providers/receipt_provider.dart';
 import 'screens/splash_screen.dart';
@@ -80,6 +81,13 @@ class _SmartReceiptAppState extends State<SmartReceiptApp>
         // Local SQLite storage for saved receipts.
         ChangeNotifierProvider<ReceiptProvider>(
           create: (_) => ReceiptProvider()..loadData(),
+        ),
+        // Item category classifier. `load()` is deliberately not awaited: the
+        // splash must not wait for a ~4.9 MB asset, and `load()` never throws,
+        // so a missing/corrupt asset just leaves `isReady` false and the item
+        // sheet keeps its manual category picker.
+        Provider<ItemClassifier>(
+          create: (_) => ItemClassifier()..load(),
         ),
       ],
       child: ThemeScope(

@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
+import '../ml/item_classifier.dart';
+import '../ml/suggested_category.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/receipt_photo_preview.dart';
@@ -136,7 +139,7 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
       builder: (BuildContext context) => Padding(
         padding:
             EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: const _ItemEditorSheet(),
+        child: _ItemEditorSheet(classifier: _maybeClassifier()),
       ),
     );
     if (item == null || !mounted) {
@@ -158,7 +161,7 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
       builder: (BuildContext context) => Padding(
         padding:
             EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: _ItemEditorSheet(initial: old),
+        child: _ItemEditorSheet(initial: old, classifier: _maybeClassifier()),
       ),
     );
     if (updated == null || !mounted) {
@@ -314,6 +317,18 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
 
   /// Maps a UI category name to its canonical SQLite category id.
   int _categoryIdFor(String category) => kCategoryIdForName(category);
+
+  /// The app-wide classifier, or null when no provider is mounted.
+  ///
+  /// The item sheet works without a classifier (it simply never suggests), so a
+  /// route or widget test that forgets the provider must not throw.
+  ItemClassifier? _maybeClassifier() {
+    try {
+      return Provider.of<ItemClassifier>(context, listen: false);
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
 /// Shown when the receipt has no line items; the user can add them manually.
@@ -723,33 +738,40 @@ class _CategorySheet extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: <Widget>[
-                for (final Category c in kCategories)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: IconBox(
-                      icon: c.icon,
-                      size: 40,
-                      iconSize: 20,
-                      background: c.color.withValues(alpha: 0.14),
-                      color: c.color,
-                    ),
-                    title: Text(
-                      c.name,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textDark,
+            // A transparent Material between the sheet's coloured background
+            // and the ListTiles: without it Flutter warns that the tile ink
+            // splashes are painted on the wrong surface (and the warning fails
+            // widget tests).
+            child: Material(
+              type: MaterialType.transparency,
+              child: ListView(
+                shrinkWrap: true,
+                children: <Widget>[
+                  for (final Category c in kCategories)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: IconBox(
+                        icon: c.icon,
+                        size: 40,
+                        iconSize: 20,
+                        background: c.color.withValues(alpha: 0.14),
+                        color: c.color,
                       ),
+                      title: Text(
+                        c.name,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textDark,
+                        ),
+                      ),
+                      trailing: c.name == current
+                          ? Icon(Icons.check_circle, color: AppColors.green)
+                          : null,
+                      onTap: () => Navigator.pop(context, c.name),
                     ),
-                    trailing: c.name == current
-                        ? Icon(Icons.check_circle, color: AppColors.green)
-                        : null,
-                    onTap: () => Navigator.pop(context, c.name),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -879,22 +901,42 @@ class _StoreEditorSheetState extends State<_StoreEditorSheet> {
 /// Returns the resulting [TransactionItem], or null when the user backs out.
 /// Passing [initial] switches the sheet into edit mode: the fields are
 /// prefilled and the button reads "Simpan Perubahan".
+///
+/// When [classifier] is provided, typing an item name fills the category chip
+/// automatically. A manual category choice always wins, and edit mode never
+/// re-categorises an existing item on its own.
 class _ItemEditorSheet extends StatefulWidget {
-  const _ItemEditorSheet({this.initial});
+  const _ItemEditorSheet({this.initial, this.classifier});
 
   final TransactionItem? initial;
+
+  /// Optional on purpose: a missing provider must not break the sheet.
+  final ItemClassifier? classifier;
 
   @override
   State<_ItemEditorSheet> createState() => _ItemEditorSheetState();
 }
 
 class _ItemEditorSheetState extends State<_ItemEditorSheet> {
+  /// Jeda sebelum klasifikasi dijalankan, agar tidak berjalan di setiap ketukan.
+  static const Duration _suggestDelay = Duration(milliseconds: 250);
+
   late final TextEditingController _name;
   late final TextEditingController _price;
   late int _qty;
   late String _category;
   String? _nameError;
   String? _priceError;
+
+  /// Timer debounce klasifikasi; dibatalkan saat sheet ditutup.
+  Timer? _suggestDebounce;
+
+  /// True setelah pengguna memilih kategori sendiri. Saran otomatis berhenti
+  /// agar pilihan manual tidak pernah ditimpa.
+  bool _categoryTouched = false;
+
+  /// True bila saran terakhir masih di bawah ambang review.
+  bool _checkHint = false;
 
   bool get _isEditing => widget.initial != null;
 
@@ -912,6 +954,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
 
   @override
   void dispose() {
+    _suggestDebounce?.cancel();
     _name.dispose();
     _price.dispose();
     super.dispose();
@@ -921,7 +964,51 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
 
   int get _subtotal => _qty * _priceValue;
 
+  /// Menjadwalkan saran kategori setelah pengguna berhenti mengetik.
+  ///
+  /// Saran sengaja dilewati saat mode edit: membuka item lama tidak boleh
+  /// diam-diam mengubah kategorinya hanya karena namanya diketik ulang.
+  void _onNameChanged(String _) {
+    _suggestDebounce?.cancel();
+    if (_isEditing || _categoryTouched || widget.classifier == null) {
+      return;
+    }
+    _suggestDebounce = Timer(_suggestDelay, _applySuggestion);
+  }
+
+  /// Menjalankan klasifikasi untuk isi field nama saat ini.
+  void _applySuggestion() {
+    if (!mounted || _categoryTouched) {
+      return;
+    }
+    final ItemClassifier? classifier = widget.classifier;
+    if (classifier == null) {
+      return;
+    }
+
+    final SuggestedCategory? suggestion =
+        suggestCategory(classifier, _name.text);
+    if (suggestion == null) {
+      if (_checkHint) {
+        setState(() => _checkHint = false);
+      }
+      return;
+    }
+
+    setState(() {
+      _checkHint = suggestion.showCheckHint;
+      if (!suggestion.showCheckHint) {
+        // `label` adalah label model; state `_category` memakai nama kategori
+        // aplikasi, jadi id-nya yang dipetakan.
+        _category = kCategoryNameForId(suggestion.categoryId);
+      }
+    });
+  }
+
   Future<void> _pickCategory() async {
+    // Ketukan pada chip membatalkan saran yang mungkin masih tertunda, supaya
+    // pilihan pengguna tidak bertabrakan dengan timer.
+    _suggestDebounce?.cancel();
     final String? selected = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -931,7 +1018,11 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
     if (selected == null || !mounted) {
       return;
     }
-    setState(() => _category = selected);
+    setState(() {
+      _category = selected;
+      _categoryTouched = true;
+      _checkHint = false;
+    });
   }
 
   void _submit() {
@@ -1004,6 +1095,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                 error: _nameError,
                 autofocus: true,
                 textCapitalization: TextCapitalization.words,
+                onChanged: _onNameChanged,
               ),
               const SizedBox(height: 14),
               Row(
@@ -1073,6 +1165,27 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                   ),
                 ),
               ),
+              if (_checkHint) ...<Widget>[
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.info_outline,
+                      size: 13,
+                      color: AppColors.amber,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Kategori perlu dicek',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.amber,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 16),
               Container(
                 padding:

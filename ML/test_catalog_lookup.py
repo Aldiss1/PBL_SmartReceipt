@@ -84,6 +84,7 @@ def test_asset_has_version_matching_rules_and_unique_names(tmp_path):
         "token_set_score": 0.9,
         "fuzzy_score": 0.8,
         "max_edit_distance": 1,
+        "min_fuzzy_token_length": 6,
     }
     names = [entry["name"] for entry in asset["entries"]]
     assert len(names) == len(set(names)), "nama ternormalisasi harus unik"
@@ -148,6 +149,60 @@ def test_fuzzy_match_single_token_within_one_edit(tmp_path):
     assert matcher.match("bimolixx") is None
 
 
+def test_fuzzy_skips_tokens_shorter_than_min_length(tmp_path):
+    """Token 3 huruf tidak boleh cocok fuzzy: "tea" bukan salah baca "tes"."""
+    matcher = _matcher(
+        tmp_path,
+        [{"name": "Tes", "category": "Kesehatan", "aliases": []}],
+    )
+    assert matcher.match("tea") is None
+    # Entri pendek juga tidak menjadi kandidat walaupun kuerinya panjang.
+    assert matcher.match("teaa") is None
+
+
+def test_fuzzy_matches_long_single_token_near_miss(tmp_path):
+    """Token >= 6 huruf masih boleh cocok dalam jarak 1 (koreksi OCR).
+
+    "Indomie" sendiri tidak bisa dipakai sebagai fixture: tabel singkatan
+    menormalkannya menjadi "mie instan" (dua token). "Indomilk" tidak terkena
+    ekspansi, jadi ia menguji tier fuzzy apa adanya.
+    """
+    matcher = _matcher(
+        tmp_path,
+        [{"name": "Indomilk", "category": "Minuman", "aliases": []}],
+    )
+    assert matcher.match("indomilkk") == ("Minuman", 2, 0.8)
+
+
+def test_min_fuzzy_token_length_is_read_from_asset(tmp_path):
+    """Ambang panjang dibaca dari aset, bukan di-hardcode."""
+    payload, _ = _build(
+        tmp_path,
+        [
+            {"name": "Indomilk", "category": "Minuman", "aliases": []},
+            {"name": "Soklin", "category": "Rumah Tangga", "aliases": []},
+        ],
+    )
+    payload["matching"]["min_fuzzy_token_length"] = 9
+    asset_path = tmp_path / "out.json"
+    asset_path.write_text(json.dumps(payload), encoding="utf-8")
+    matcher = C.CatalogMatcher(asset_path, PRE)
+    # Dengan ambang bawaan 6 pasangan "soklinn"/"soklin" cocok; dengan ambang
+    # 9 tidak, karena kuerinya hanya 7 huruf.
+    assert matcher.match("soklinn") is None
+    # Exact match tetap berjalan tanpa pengaman panjang.
+    assert matcher.match("indomilk") == ("Minuman", 2, 1.0)
+
+
+def test_min_fuzzy_token_length_default_allows_six_characters(tmp_path):
+    """Kontrol untuk uji ambang: pada ambang bawaan 6, pasangan 6/7 cocok."""
+    matcher = _matcher(
+        tmp_path,
+        [{"name": "Soklin", "category": "Rumah Tangga", "aliases": []}],
+    )
+    assert matcher.match("soklinn") == ("Rumah Tangga", 3, 0.8)
+
+
 def test_tie_break_prefers_smallest_category_id(tmp_path):
     """Dua entri dengan himpunan token sama: id kategori terkecil menang."""
     matcher = _matcher(
@@ -189,6 +244,7 @@ def test_scores_are_read_from_asset_not_hardcoded(tmp_path):
         "token_set_score": 0.4,
         "fuzzy_score": 0.3,
         "max_edit_distance": 1,
+        "min_fuzzy_token_length": 6,
     }
     asset_path = tmp_path / "out.json"
     asset_path.write_text(json.dumps(payload), encoding="utf-8")

@@ -14,7 +14,8 @@ Bentuk aset (`smart_receipt/assets/katalog_produk.json`)::
 
     {"version": 1,
      "matching": {"exact_score": 1.0, "token_set_score": 0.9,
-                  "fuzzy_score": 0.8, "max_edit_distance": 1},
+                  "fuzzy_score": 0.8, "max_edit_distance": 1,
+                  "min_fuzzy_token_length": 6},
      "entries": [{"name": "...", "label": "...", "category_id": 1}]}
 
 `entries[].name` sudah dinormalisasi `TextPreprocessor.normalize` saat aset
@@ -33,7 +34,10 @@ Urutan pencocokan (berhenti pada tingkat pertama yang menghasilkan kandidat):
    menelan item lain yang kebetulan memuat namanya,
 3. **fuzzy** — hanya bila kueri **satu token** dan tidak ada hit exact/token-set:
    entri satu token dengan jarak Levenshtein <= ``max_edit_distance``
-   (skor ``fuzzy_score``).
+   (skor ``fuzzy_score``). Pengaman panjang: tier ini hanya berjalan bila kueri
+   dan entri sama-sama >= ``min_fuzzy_token_length`` huruf. Tanpa itu, jarak 1
+   pada token pendek terlalu murah ("tea" -> "tes", "bat" -> "obat") dan tier
+   fuzzy justru merusak akurasi.
 
 **Tie-break deterministik.** Bila beberapa entri cocok pada tingkat yang sama,
 yang menang adalah entri dengan ``category_id`` terkecil; bila masih seri,
@@ -59,11 +63,18 @@ ASSET_VERSION = 1
 
 #: Aturan pencocokan bawaan, ditulis apa adanya ke aset. Nilai inilah yang
 #: dibaca `CatalogMatcher` (dan nanti mesin Dart) saat mencocokkan.
+#:
+#: ``min_fuzzy_token_length`` adalah pengaman fuzzy: jarak edit 1 pada token
+#: pendek terlalu murah ("tea" -> "tes", "bat" -> "obat"), jadi tier fuzzy hanya
+#: berjalan bila kueri dan entri sama-sama satu token dan sama-sama >= 6 huruf.
+#: Pada token sepanjang itu, jarak 1 hampir selalu salah baca OCR
+#: ("indomiee" -> "indomie"), bukan produk berbeda.
 MATCHING_RULES: dict[str, float | int] = {
     "exact_score": 1.0,
     "token_set_score": 0.9,
     "fuzzy_score": 0.8,
     "max_edit_distance": 1,
+    "min_fuzzy_token_length": 6,
 }
 
 #: Lokasi aset bawaan di aplikasi, dihitung dari file ini (bukan cwd).
@@ -194,8 +205,9 @@ class CatalogMatcher:
     ``__init__`` membangun indeks ``dict`` untuk exact dan token-set (bukan
     memindai daftar tiap panggilan); ``match`` dipanggil per item struk, jadi
     jalur panasnya harus O(1) untuk exact/token-set. Pemindaian Levenshtein
-    dibatasi ke entri satu token dan hanya dijalankan bila kueri satu token
-    serta tidak ada hit exact/token-set.
+    dibatasi ke entri satu token yang panjangnya >= ``min_fuzzy_token_length``,
+    dan hanya dijalankan bila kueri satu token (juga >= ambang itu) serta tidak
+    ada hit exact/token-set.
 
     Tie-break: ``category_id`` terkecil, lalu ``name`` terkecil secara
     leksikografis — lihat docstring modul.
@@ -216,6 +228,7 @@ class CatalogMatcher:
         self.token_set_score = float(matching["token_set_score"])
         self.fuzzy_score = float(matching["fuzzy_score"])
         self.max_edit_distance = int(matching["max_edit_distance"])
+        self.min_fuzzy_token_length = int(matching["min_fuzzy_token_length"])
         self.entries: list[dict] = list(payload["entries"])
 
         self._exact: dict[str, dict] = {}
@@ -232,6 +245,13 @@ class CatalogMatcher:
         # yang pertama", tanpa pengurutan ulang per panggilan.
         for bucket in self._token_sets.values():
             bucket.sort(key=_entry_order)
+        # Kandidat fuzzy dibatasi ke entri yang cukup panjang: jarak edit 1 pada
+        # token pendek hampir selalu produk berbeda, bukan salah baca OCR.
+        self._single_token = [
+            entry
+            for entry in self._single_token
+            if len(entry["name"]) >= self.min_fuzzy_token_length
+        ]
         self._single_token.sort(key=_entry_order)
 
     def match(self, text: str) -> tuple[str, int, float] | None:
@@ -258,6 +278,8 @@ class CatalogMatcher:
 
         if len(tokens) == 1:
             query = tokens[0]
+            if len(query) < self.min_fuzzy_token_length:
+                return None
             for entry in self._single_token:
                 if (
                     _levenshtein(query, entry["name"], self.max_edit_distance)

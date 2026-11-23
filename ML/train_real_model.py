@@ -4,7 +4,7 @@ Usage:
   python -m pip install -r requirements.txt
   python train_real_model.py --base Dataset_SmartReceipt_Sintetis.csv \
       --catalog Dataset_Katalog_Indonesia_Sintetis_v1.csv \
-      --output model_kategori_produk.json
+      --output model_kategori_linear.json
 
 Semua resep pelatihan ada di `training.py`, yang juga dipakai notebook laporan,
 sehingga keduanya menghasilkan artefak yang sama.
@@ -78,7 +78,9 @@ def main() -> None:
         default=None,
         help="Override tabel aturan preprocessing (default: assets/text_normalization_id.json)",
     )
-    parser.add_argument("--output", type=Path, default=Path("model_kategori_produk.json"))
+    parser.add_argument(
+        "--output", type=Path, default=Path("model_kategori_linear.json")
+    )
     parser.add_argument("--C", type=float, default=T.DEFAULT_PARAMS["C"])
     parser.add_argument("--max-iter", type=int, default=T.DEFAULT_PARAMS["max_iter"])
     parser.add_argument("--noise-copies", type=int, default=T.DEFAULT_NOISE_COPIES)

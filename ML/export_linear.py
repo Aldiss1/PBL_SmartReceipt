@@ -28,7 +28,9 @@ saat latihan.
 
 `replay()` adalah implementasi referensi Python dari inferensi on-device dan
 menjadi oracle paritas Python<->Dart (Task 11). Ia sengaja tidak memanggil
-scikit-learn: seluruh perhitungan dibangun ulang dari isi JSON saja.
+scikit-learn: seluruh perhitungan dibangun ulang dari isi JSON saja. Modul ini
+sendiri bisa diimpor tanpa scikit-learn terpasang — `features` (yang menarik
+sklearn) hanya diimpor di dalam `export_linear_model`.
 """
 
 from __future__ import annotations
@@ -40,7 +42,6 @@ from pathlib import Path
 
 import numpy as np
 
-from features import BLOCK_NAMES, export_feature_config
 from preprocessing import PREPROCESSING_VERSION, TextPreprocessor
 
 #: Penanda format artefak; dibaca mesin Dart untuk memilih implementasi.
@@ -71,6 +72,22 @@ def export_linear_model(
     """
     union = model.named_steps["features"]
     clf = model.named_steps["clf"]
+
+    # Diimpor di sini, bukan di tingkat modul: `features` menarik scikit-learn,
+    # sementara `replay()` harus bisa diimpor dan dipakai tanpa sklearn terpasang
+    # (ia oracle paritas yang dibangun ulang dari JSON saja).
+    from features import BLOCK_NAMES, export_feature_config
+
+    # Artefak ini adalah softmax multinomial: satu baris koefisien per kelas.
+    # LogisticRegression dengan 2 kelas memakai sigmoid dan hanya memberi satu
+    # baris, sehingga softmax atas satu baris akan salah secara diam-diam.
+    if len(clf.coef_) != len(clf.classes_):
+        raise ValueError(
+            "export_linear_model is multiclass only; binary fit gives one "
+            f"coefficient row for {len(clf.classes_)} classes "
+            "(use >= 3 classes or a one-vs-rest model)"
+        )
+
     config = export_feature_config(union)
     vectorizers = dict(union.transformer_list)
 
@@ -134,8 +151,16 @@ def replay(payload: dict, text: str) -> np.ndarray:
     Dipakai Task 11 untuk membuktikan mesin Dart menghasilkan angka yang sama.
     """
     preprocessor = TextPreprocessor()
-    normalized = preprocessor.normalize(text)
+    return _replay_normalized(payload, preprocessor.normalize(text))
 
+
+def _replay_normalized(payload: dict, normalized: str) -> np.ndarray:
+    """`replay` tanpa langkah normalisasi, untuk teks yang sudah dinormalkan.
+
+    Dipakai pemanggil yang sudah menjalankan `TextPreprocessor` sendiri (mis.
+    skrip diagnostik yang memberi teks ternormalisasi ke pipeline sklearn).
+    Jangan memberinya teks mentah, dan jangan menormalkan dua kali.
+    """
     word_block = payload["blocks"]["word"]
     char_block = payload["blocks"]["char_wb"]
 

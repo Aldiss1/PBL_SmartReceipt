@@ -495,6 +495,10 @@ def calibrate_review_threshold(
     mungkin. Bila tidak ada yang memenuhi, pakai ambang dengan akurasi diterima
     tertinggi (seri: cakupan lebih tinggi) dan beri peringatan berisi angka
     terbaik yang sebenarnya — jangan diam-diam melonggarkan gate.
+
+    Bila tabel tidak punya satu pun baris berakurasi valid (validasi kosong
+    atau semua item ditolak), kembalikan ``1.0`` — artinya semua item masuk
+    review — dan beri peringatan, alih-alih melempar ``IndexError``.
     """
     table = probability_table(model, validation)
     eligible = table[
@@ -508,6 +512,14 @@ def calibrate_review_threshold(
     ranked = table.dropna(subset=["accuracy_accepted"]).sort_values(
         ["accuracy_accepted", "coverage"], ascending=False
     )
+    if ranked.empty:
+        warnings.warn(
+            "Tidak ada baris berakurasi valid pada tabel validasi; memakai "
+            "ambang 1.00 sehingga semua item masuk review",
+            stacklevel=2,
+        )
+        return 1.0, table
+
     best = ranked.iloc[0]
     chosen = float(best["threshold"])
     warnings.warn(

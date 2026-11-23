@@ -18,9 +18,11 @@ import random
 from pathlib import Path
 
 import joblib
+import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score
 
+import export_linear as E
 import training as T
 from preprocessing import TextPreprocessor
 
@@ -64,28 +66,62 @@ def versi_noise(
     return out
 
 
+def load_model(path: Path):
+    """Muat model: `.joblib` (sklearn) atau `.json` (artefak linear).
+
+    JSON tidak berisi objek Python, jadi prediksinya dijalankan lewat
+    `export_linear` — oracle yang sama dengan mesin Dart.
+    """
+    if path.suffix == ".json":
+        return _LinearJsonModel(json.loads(path.read_text(encoding="utf-8")))
+    return joblib.load(path)
+
+
+class _LinearJsonModel:
+    """Adaptor minimal agar artefak JSON bisa dipakai skrip diagnostik ini.
+
+    `predict()` di bawah sudah menormalkan teks sekali, jadi adaptor memakai
+    `_replay_normalized` — jangan menormalkan dua kali (lihat catatan
+    non-idempotensi `TextPreprocessor` di laporan Task 4).
+    """
+
+    def __init__(self, payload: dict):
+        self.payload = payload
+        self.classes_ = np.asarray(payload["classes"])
+
+    def predict_proba(self, texts) -> np.ndarray:
+        return np.vstack(
+            [E._replay_normalized(self.payload, str(text)) for text in texts]
+        )
+
+    def predict(self, texts) -> np.ndarray:
+        return self.classes_[self.predict_proba(texts).argmax(axis=1)]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--base", type=Path, default=Path("Dataset_SmartReceipt_Sintetis.csv")
     )
     parser.add_argument(
-        "--model", type=Path, default=Path("model_kategori_produk.joblib")
+        "--model", type=Path, default=Path("model_kategori_linear.json")
     )
     parser.add_argument(
         "--dataset-json",
         type=Path,
         default=None,
         help=(
-            "Model JSON; bila ada, dipakai untuk melaporkan cakupan ambang "
-            "review (probabilitas top-1)."
+            "Model JSON untuk cakupan ambang review (probabilitas top-1); "
+            "default memakai --model bila itu JSON."
         ),
     )
     parser.add_argument("--rules", type=Path, default=None)
     args = parser.parse_args()
+    if args.dataset_json is None and args.model.suffix == ".json":
+        args.dataset_json = args.model
 
     pre = TextPreprocessor(args.rules)
-    model = joblib.load(args.model)
+    model = load_model(args.model)
     df = pd.read_csv(args.base)
 
     # Split + leakage guard yang sama dengan pelatihan, supaya angka di sini

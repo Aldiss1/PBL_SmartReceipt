@@ -43,7 +43,7 @@ void main() {
   });
 
   group('katalog', () {
-    test('produk katalog dikenali tanpa model', () async {
+    test('produk katalog dikenali lebih dulu daripada model', () async {
       final ItemClassifier c = await _loaded();
       final ItemPrediction p = c.classify('BERAS RAMOS 5KG');
 
@@ -128,6 +128,38 @@ void main() {
       expect(kCategoryIdForName('Pakaian & Fashion'), kFallbackCategoryId);
     });
 
+    test('peta label dibaca dari JSON, bukan tabel yang di-hardcode', () async {
+      // Salinan model dengan satu entri peta diubah. Bila Dart memakai tabel
+      // 15-label yang di-hardcode, 'Pakaian & Fashion' tetap menjadi 8 dan test
+      // ini gagal. Nilai 3 sengaja dipilih agar tidak bisa kebetulan cocok
+      // dengan id asli (8) maupun dengan kCategoryIdForName (9).
+      final Map<String, dynamic> tampered = Map<String, dynamic>.of(_model)
+        ..['label_to_category_id'] = <String, dynamic>{
+          ...(_model['label_to_category_id'] as Map<String, dynamic>),
+          'Pakaian & Fashion': 3,
+        };
+      final ItemClassifier c = await _loaded(model: tampered);
+      final ItemPrediction p = c.classify('sepatu sneakers');
+
+      expect(p.source, ItemPredictionSource.model);
+      expect(p.topLabel, 'Pakaian & Fashion');
+      expect(p.categoryId, 3);
+    });
+
+    test('model ragu: prediksi dipakai tetapi needsReview true', () async {
+      // 'xyzzy' tidak ada di katalog dan tidak punya fitur dikenal yang kuat:
+      // model tetap memberi label ('Makanan', argmax intercept) dengan
+      // confidence 0.204, di bawah ambang 0.37. Ini jalur "model menebak,
+      // tanyakan ke pengguna", berbeda dari fallback "tidak ada prediksi".
+      final ItemClassifier c = await _loaded();
+      final ItemPrediction p = c.classify('xyzzy');
+
+      expect(p.source, ItemPredictionSource.model);
+      expect(p.topLabel, 'Makanan');
+      expect(p.categoryId, 1);
+      expect(p.needsReview, isTrue);
+    });
+
     test('tanpa katalog model tetap bekerja', () async {
       final ItemClassifier c = await _loaded();
       c.detachCatalogForTest();
@@ -139,7 +171,7 @@ void main() {
       expect(p.needsReview, isFalse);
     });
 
-    test('katalog rusak tidak mematikan model', () async {
+    test('detachCatalogForTest tidak mematikan model', () async {
       final ItemClassifier c = await _loaded();
       c.detachCatalogForTest();
       expect(c.isReady, isTrue);
@@ -156,6 +188,9 @@ void main() {
       expect(c.isReady, isFalse);
       final ItemPrediction p = c.classify('mie instan goreng');
       expect(p.source, ItemPredictionSource.fallback);
+      // `fallback_label` dibaca sebelum bagian numerik artefak, jadi nilainya
+      // tetap terpakai walau model gagal di-parse.
+      expect(p.topLabel, 'Perlu Review');
       expect(p.categoryId, kFallbackCategoryId);
       expect(p.needsReview, isTrue);
 
@@ -174,14 +209,20 @@ void main() {
       expect(p.categoryId, 1);
     });
 
-    test('aturan rusak: isReady tetap true dan klasifikasi tetap jalan',
-        () async {
+    test('aturan rusak: isReady tetap true dan tabel bawaan dipakai', () async {
+      // Jaminan yang diuji: tabel bawaan IndonesianTextPreprocessor tetap utuh.
+      // `loadFromRules({})` bukan exception melainkan no-op (tabel kosong
+      // diabaikan), jadi inputnya harus yang normalisasinya BERGANTUNG pada
+      // tabel. 'AQUA CLUB 600ML' -> 'air mineral club' hanya bila pemetaan
+      // 'aqua' -> 'air mineral' masih berlaku, dan hasil itu adalah entri
+      // katalog persis; tanpa tabel ia jatuh ke model.
       final ItemClassifier c = await _loaded(rules: <String, dynamic>{});
-      final ItemPrediction p = c.classify('mie instan goreng');
-
       expect(c.isReady, isTrue);
-      expect(p.source, ItemPredictionSource.model);
-      expect(p.topLabel, 'Makanan');
+
+      final ItemPrediction p = c.classify('AQUA CLUB 600ML');
+      expect(p.source, ItemPredictionSource.catalog);
+      expect(p.topLabel, 'Minuman');
+      expect(p.categoryId, 2);
     });
   });
 

@@ -145,6 +145,10 @@ class ItemClassifier {
   /// Tidak pernah melempar, untuk input apa pun (termasuk `''`, teks sangat
   /// panjang, dan karakter non-ASCII). Teks dinormalkan tepat sekali; hasilnya
   /// dipakai bersama oleh pencocok katalog dan ekstraktor fitur.
+  ///
+  /// Sebelum [load]/[loadFromJson] berhasil dan setelah [dispose], hasilnya
+  /// selalu prediksi fallback (`needsReview` true, id [kFallbackCategoryId]),
+  /// bukan exception: pemanggil boleh memanggilnya kapan saja.
   ItemPrediction classify(String rawText) {
     final String normalized;
     try {

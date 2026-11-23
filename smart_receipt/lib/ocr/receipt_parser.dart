@@ -507,10 +507,16 @@ class ReceiptParser {
           (p.total + p.discountTotal - p.taxTotal - p.itemsTotal).abs();
       final int gapInclusive =
           (p.total + p.discountTotal - p.itemsTotal).abs();
-      if (gap <= 1 || gapInclusive <= 1) {
-        score += 100;
-      } else if (gap <= 100 || gapInclusive <= 100) {
-        score += 10;
+      // A parse with no items cannot reconcile: with `itemsTotal == 0` the gap
+      // is zero for the trivial reason that nothing was compared, so the bonus
+      // would reward a candidate that found no products at all and let it beat
+      // one that did (the `valc_05` failure).
+      if (p.items.isNotEmpty) {
+        if (gap <= 1 || gapInclusive <= 1) {
+          score += 100;
+        } else if (gap <= 100 || gapInclusive <= 100) {
+          score += 10;
+        }
       }
       // A printed total smaller than the tax line is impossible under either
       // model: it means the summary amounts were paired with the wrong
@@ -1715,13 +1721,43 @@ class ReceiptParser {
     return out;
   }
 
+  /// A grouped amount glued to the end of a word by OCR, as in
+  /// `DF Fish Flėt Garlca108,000`.
+  ///
+  /// Only a number with at least one thousands separator is matched: a trailing
+  /// bare integer (`AQUA600`, `ROKOK16`) is a pack size or part of the name,
+  /// and a number followed by letters (`POWERBANK 10,000MAH`) is not an amount
+  /// at all. The prefix must contain a letter, so a plain amount, a
+  /// parenthesised value or a negative one is left untouched.
+  static final RegExp _gluedAmountAtEnd =
+      RegExp(r'^(.*[A-Za-z].*?)(\d{1,3}(?:[.,]\d{3})+)$');
+
+  /// Splits tokens of the form `<word><grouped amount>` into two tokens, so the
+  /// amount can be read as a price instead of making the whole token
+  /// non-numeric and losing the item.
+  List<String> _splitGluedAmounts(List<String> tokens) {
+    final List<String> out = <String>[];
+    for (final String token in tokens) {
+      final RegExpMatch? match = _gluedAmountAtEnd.firstMatch(token);
+      if (match == null) {
+        out.add(token);
+        continue;
+      }
+      out.add(match.group(1)!);
+      out.add(match.group(2)!);
+    }
+    return out;
+  }
+
   _RowParts _splitRow(_Row row) {
     final List<String> tokens = _joinSplitAmounts(
-      _expandMultiplierTokens(
-        row.text
-            .split(RegExp(r'\s+'))
-            .where((String t) => t.isNotEmpty)
-            .toList(),
+      _splitGluedAmounts(
+        _expandMultiplierTokens(
+          row.text
+              .split(RegExp(r'\s+'))
+              .where((String t) => t.isNotEmpty)
+              .toList(),
+        ),
       ),
     );
 

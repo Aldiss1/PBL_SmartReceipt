@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_receipt/ml/feature_extractor.dart';
@@ -96,7 +97,30 @@ void main() {
   test('vektor kosong selalu butuh review', () {
     final LinearPrediction p = _classifier().predict('zzz');
     expect(p.needsReview, isTrue);
-    expect(p.confidence, 0);
+    expect(p.hasFeatures, isFalse);
+    // `confidence` tetap jujur: puncak distribusi `softmax(intercept)`, sama
+    // dengan `replay('')` di Python. Aturan review tidak boleh mengubahnya.
+    expect(p.confidence, p.probabilities.reduce(math.max));
+
+    // Bahkan dengan ambang 0.0 (semua confidence lolos), vektor kosong tetap
+    // ditolak: aturan kosong berdiri sendiri, bukan efek samping ambang.
+    final LinearPrediction permissive = _classifier(threshold: 0.0)
+        .predict('zzz');
+    expect(permissive.hasFeatures, isFalse);
+    expect(permissive.confidence, greaterThan(0.0));
+    expect(permissive.confidence, greaterThanOrEqualTo(0.0));
+    expect(permissive.needsReview, isTrue);
+  });
+
+  test('confidence selalu puncak distribusi, juga saat vektor kosong', () {
+    final LinearPrediction known = _classifier().predict('mie');
+    expect(known.hasFeatures, isTrue);
+    expect(known.confidence, known.probabilities.reduce(math.max));
+
+    final LinearPrediction empty = _classifier().predict('zzz');
+    expect(empty.hasFeatures, isFalse);
+    expect(empty.confidence, empty.probabilities.reduce(math.max));
+    expect(empty.confidence, greaterThan(0.0));
   });
 
   test('ambang tinggi memaksa review', () {
@@ -265,5 +289,30 @@ void main() {
     expect(p.needsReview, isTrue);
     expect(p.confidence, lessThan(0.37));
     expect(p.confidence, closeTo(0.176246, 1e-3));
+  });
+
+  test('aset produksi: teks kosong = softmax(intercept), tetap butuh review', () {
+    final Map<String, dynamic> model = _productionModel();
+    final FeatureExtractor fx = FeatureExtractor.fromJson(
+      model['blocks'] as Map<String, dynamic>,
+    );
+    final LinearClassifier clf = _productionClassifier(model);
+
+    expect(fx.transform('').isEmpty, isTrue);
+
+    final LinearPrediction p = clf.predict('');
+    // Paritas `ML/export_linear.py::replay('')` = softmax(intercept): puncaknya
+    // 0.175649561 untuk 'Makanan'. `confidence` tidak boleh dipaksa nol.
+    expect(p.hasFeatures, isFalse);
+    expect(p.topLabel, 'Makanan');
+    expect(p.confidence, closeTo(0.175650, 1e-5));
+    expect(p.confidence, p.probabilities.reduce(math.max));
+    expect(
+      p.probabilities.fold(0.0, (double a, double b) => a + b),
+      closeTo(1.0, 1e-9),
+    );
+    // Vektor kosong tidak pernah lolos gerbang, walau confidence 0.1756 < 0.37
+    // kebetulan juga di bawah ambang.
+    expect(p.needsReview, isTrue);
   });
 }

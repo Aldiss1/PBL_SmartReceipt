@@ -92,20 +92,22 @@ class LinearPrediction {
     required this.needsReview,
     required this.alternatives,
     required this.probabilities,
+    required this.hasFeatures,
   });
 
   /// Label dengan probabilitas tertinggi.
   ///
   /// Saat vektor fitur kosong label ini tetap diisi (argmax dari `intercept`),
-  /// tetapi [confidence] dipaksa 0 dan [needsReview] true, jadi pemanggil tidak
-  /// boleh memakainya sebagai keputusan akhir.
+  /// sama seperti `replay('')` di Python; [needsReview] tetap true, jadi
+  /// pemanggil tidak boleh memakainya sebagai keputusan akhir.
   final String topLabel;
 
   /// Probabilitas softmax top-1, 0..1.
   ///
-  /// Khusus vektor fitur kosong nilainya 0.0: model tidak melihat apa pun,
-  /// jadi keyakinannya dinyatakan nol walau [probabilities] tetap berisi
-  /// distribusi dari `intercept`.
+  /// Selalu sama dengan `probabilities.reduce(math.max)`, termasuk untuk
+  /// vektor fitur kosong (di sana nilainya `softmax(intercept)`, bukan 0). Ini
+  /// penting untuk paritas dengan `ML/export_linear.py::replay`. Gerbang review
+  /// tidak mengubah angka ini; ia hanya mengisi [needsReview].
   final double confidence;
 
   /// Selisih probabilitas top-1 dan top-2, 0..1.
@@ -129,6 +131,14 @@ class LinearPrediction {
   /// Jumlahnya selalu 1 (galat pembulatan floating point), termasuk saat
   /// vektor fitur kosong.
   final List<double> probabilities;
+
+  /// False bila ekstraktor tidak menemukan satu pun fitur dikenal.
+  ///
+  /// Sinyal eksplisit "model tidak melihat apa pun", dipakai [needsReview]
+  /// agar vektor kosong tidak pernah diterima otomatis. Jangan disimpulkan dari
+  /// [confidence]: nilai itu tetap jujur dan bisa saja kebetulan di atas ambang
+  /// pada model dengan `intercept` yang miring.
+  final bool hasFeatures;
 }
 
 /// Pengklasifikasi linear-softmax dengan gerbang review terkalibrasi.
@@ -163,7 +173,8 @@ class LinearClassifier {
   /// Mengklasifikasi [normalizedText] yang sudah dinormalkan.
   ///
   /// Skor tiap kelas = `intercept[c] + coef[c] · x`, lalu softmax dengan
-  /// pengurangan nilai maksimum agar stabil secara numerik. Gerbang review:
+  /// pengurangan nilai maksimum agar stabil secara numerik. [LinearPrediction.confidence]
+  /// adalah puncak distribusi itu apa adanya (paritas `replay`). Gerbang review:
   /// `confidence < reviewThreshold` atau vektor fitur kosong.
   LinearPrediction predict(String normalizedText) {
     final SparseVector vector = features.transform(normalizedText);
@@ -184,7 +195,8 @@ class LinearClassifier {
       });
 
     final int top = order.first;
-    final double confidence = vector.isEmpty ? 0.0 : probabilities[top];
+    final bool hasFeatures = !vector.isEmpty;
+    final double confidence = probabilities[top];
     final double margin = classCount < 2
         ? 1.0
         : probabilities[order[0]] - probabilities[order[1]];
@@ -198,9 +210,10 @@ class LinearClassifier {
       topLabel: model.classes[top],
       confidence: confidence,
       margin: margin,
-      needsReview: vector.isEmpty || confidence < reviewThreshold,
+      needsReview: !hasFeatures || confidence < reviewThreshold,
       alternatives: alternatives,
       probabilities: probabilities,
+      hasFeatures: hasFeatures,
     );
   }
 

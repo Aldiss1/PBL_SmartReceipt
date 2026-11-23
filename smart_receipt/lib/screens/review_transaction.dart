@@ -7,42 +7,79 @@ import 'package:provider/provider.dart';
 
 import '../ml/item_classifier.dart';
 import '../ml/suggested_category.dart';
-import '../theme/app_colors.dart';
-import '../widgets/app_widgets.dart';
-import '../widgets/receipt_photo_preview.dart';
 import '../models/models.dart';
 import '../models/receipt_model.dart' as db;
+import '../navigation/app_route.dart';
+import '../ocr/ocr_raw_text.dart';
+import '../ocr/ocr_service.dart';
+import '../ocr/receipt_parser.dart';
 import '../providers/receipt_provider.dart';
+import '../services/receipt_image_store.dart';
+import '../theme/app_colors.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/app_widgets.dart';
+import '../widgets/receipt_photo_preview.dart';
+import 'transaction_saved.dart';
 
 /// Screen 4 - Review Transaction.
 ///
-/// Edits an already-saved receipt: the item list, quantities, prices and
-/// categories can be corrected before writing them back to SQLite.
+/// Prefills the editable items with the names/prices/qty recovered by OCR and
+/// the categories predicted by the classifier.
+///
+/// The same screen also edits an already-saved receipt via
+/// [ReviewTransactionScreen.edit]; sharing it means a correction made from the
+/// detail screen behaves exactly like one made right after a scan.
 class ReviewTransactionScreen extends StatefulWidget {
   const ReviewTransactionScreen({
     super.key,
+    required this.scan,
+    required this.predictions,
+  })  : receipt = null,
+        categoryName = null;
+
+  /// Opens the screen on a persisted receipt instead of a fresh scan.
+  ///
+  /// [categoryName] resolves a `categoryId` to its display name; it comes from
+  /// [ReceiptProvider] so the names match the rest of the app.
+  const ReviewTransactionScreen.edit({
+    super.key,
     required this.receipt,
     required this.categoryName,
-  });
+  })  : scan = null,
+        predictions = const <ItemPrediction>[];
 
-  /// Receipt being edited.
-  final db.Receipt receipt;
+  /// Result of the OCR pipeline; null when editing a stored receipt.
+  final OcrScanResult? scan;
 
-  /// Maps a stored `categoryId` to a category name; it comes from
-  /// [ReceiptProvider] so the names match the rest of the app.
-  final String Function(int categoryId) categoryName;
+  /// Category prediction per parsed item, index-aligned with [scan]'s items.
+  final List<ItemPrediction> predictions;
+
+  /// Receipt being edited; null when reviewing a fresh scan.
+  final db.Receipt? receipt;
+
+  /// Maps a stored `categoryId` to a category name. Only used in edit mode.
+  final String Function(int categoryId)? categoryName;
+
+  bool get isEditing => receipt != null;
 
   @override
   State<ReviewTransactionScreen> createState() => _ReviewTransactionScreenState();
 }
 
 class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
-  /// Store name, editable by the user.
+  /// Store name, prefilled from OCR and editable by the user.
   late String _store;
 
   late final DateTime _date;
   late List<TransactionItem> _items;
+
+  /// Model prediction behind each entry in [_items], index-aligned.
+  ///
+  /// Null for items the user added manually or when the classifier returned
+  /// fewer predictions than there are parsed lines; such items carry no
+  /// "needs review" marker. Every entry is null in edit mode because the
+  /// prediction that produced a stored category was never persisted.
+  late List<ItemPrediction?> _predictions;
 
   /// Total printed on the receipt (`TOTAL : 33,900`).
   ///
@@ -60,7 +97,12 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
   @override
   void initState() {
     super.initState();
-    _initFromReceipt(widget.receipt);
+    final db.Receipt? existing = widget.receipt;
+    if (existing != null) {
+      _initFromReceipt(existing);
+      return;
+    }
+    _initFromScan(widget.scan!);
   }
 
   /// Loads an already-saved receipt for editing.
@@ -74,9 +116,37 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
           name: item.itemName,
           qty: item.quantity,
           price: item.unitPrice.round(),
-          category: widget.categoryName(item.categoryId),
+          category: widget.categoryName!.call(item.categoryId),
         ),
     ];
+    _predictions = List<ItemPrediction?>.filled(_items.length, null);
+  }
+
+  /// Prefills the editable items from the parsed receipt and the predictions.
+  void _initFromScan(OcrScanResult scan) {
+    _store = scan.parsed.store;
+    _date = scan.parsed.date ?? DateTime.now();
+    _receiptTotal = scan.parsed.total;
+
+    final List<ParsedItem> parsedItems = scan.parsed.items;
+    _items = <TransactionItem>[];
+    _predictions = <ItemPrediction?>[];
+    for (int i = 0; i < parsedItems.length; i++) {
+      final ParsedItem p = parsedItems[i];
+      final ItemPrediction? prediction =
+          i < widget.predictions.length ? widget.predictions[i] : null;
+      _items.add(
+        TransactionItem(
+          name: p.name,
+          qty: p.qty,
+          price: p.price,
+          category: prediction == null
+              ? kCategoryNameForId(kFallbackCategoryId)
+              : kCategoryNameForId(prediction.categoryId),
+        ),
+      );
+      _predictions.add(prediction);
+    }
   }
 
   int get _itemsTotal =>
@@ -145,7 +215,11 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
     if (item == null || !mounted) {
       return;
     }
-    setState(() => _items.add(item));
+    setState(() {
+      _items.add(item);
+      // No model prediction backs a hand-typed item.
+      _predictions.add(null);
+    });
   }
 
   /// Opens the item editor prefilled with [index] and applies the result.
@@ -171,7 +245,12 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
   }
 
   void _removeItem(int index) {
-    setState(() => _items.removeAt(index));
+    setState(() {
+      _items.removeAt(index);
+      if (index < _predictions.length) {
+        _predictions.removeAt(index);
+      }
+    });
   }
 
   @override
@@ -185,8 +264,10 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
         child: Column(
           children: <Widget>[
             AppTopBar(
-              title: 'Edit Transaksi',
-              subtitle: 'Perbaiki data transaksi tersimpan',
+              title: widget.isEditing ? 'Edit Transaksi' : 'Review Transaksi',
+              subtitle: widget.isEditing
+                  ? 'Perbaiki data transaksi tersimpan'
+                  : 'Periksa & koreksi hasil OCR',
               onBack: () => Navigator.maybePop(context),
             ),
             Expanded(
@@ -196,9 +277,15 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
                     _StoreCard(store: _store, date: _date, onEdit: _editStore),
+                    if (widget.scan != null &&
+                        widget.scan!.parsed.warnings.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 12),
+                      _ParseWarnings(warnings: widget.scan!.parsed.warnings),
+                    ],
                     const SizedBox(height: 18),
                     _ReceiptPhotoSection(
-                      imagePath: widget.receipt.imagePath,
+                      imagePath:
+                          widget.scan?.sourcePath ?? widget.receipt?.imagePath,
                       expanded: _photoExpanded,
                       onToggle: () =>
                           setState(() => _photoExpanded = !_photoExpanded),
@@ -219,6 +306,8 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
                     for (int i = 0; i < _items.length; i++)
                       _ItemCard(
                         item: _items[i],
+                        needsReview: i < _predictions.length &&
+                            (_predictions[i]?.needsReview ?? false),
                         onEdit: () => _editItem(i),
                         onCategoryTap: () => _editCategory(i),
                         onDelete: () => _removeItem(i),
@@ -236,6 +325,13 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
                       total: _receiptTotal,
                       adjustment: _totalAdjustment,
                     ),
+                    if (widget.scan != null) ...<Widget>[
+                      const SizedBox(height: 14),
+                      _OcrTextViewer(
+                        raw: widget.scan!.raw,
+                        parsed: widget.scan!.parsed,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -243,7 +339,9 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(22, 8, 22, 22),
               child: PrimaryButton(
-                label: 'Simpan Perubahan',
+                label: widget.isEditing
+                    ? 'Simpan Perubahan'
+                    : 'Simpan Transaksi',
                 icon: Icons.check_circle_outline,
                 onPressed: _save,
               ),
@@ -254,7 +352,74 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
     );
   }
 
-  Future<void> _save() => _saveEdits();
+  Future<void> _save() async {
+    if (widget.isEditing) {
+      await _saveEdits();
+      return;
+    }
+    await _saveScan();
+  }
+
+  /// Persists a freshly scanned receipt, then shows the confirmation screen.
+  Future<void> _saveScan() async {
+    final OcrScanResult scan = widget.scan!;
+    final ReceiptProvider provider =
+        Provider.of<ReceiptProvider>(context, listen: false);
+
+    // Copy the capture out of the temporary directory before it is referenced
+    // by a row: iOS purges temp files, which would leave the history preview
+    // pointing at nothing.
+    final String? storedImagePath =
+        await ReceiptImageStore().persist(scan.sourcePath);
+
+    final db.Receipt receipt = db.Receipt(
+      storeName: _store,
+      transactionDate: _date,
+      totalAmount: _receiptTotal.toDouble(),
+      taxAmount: scan.parsed.taxTotal.toDouble(),
+      subtotal: _itemsTotal.toDouble(),
+      paymentMethod: scan.parsed.paymentMethod,
+      imagePath: storedImagePath,
+      ocrText: scan.raw.fullText,
+      status: 'saved',
+      createdAt: DateTime.now(),
+      transactions: <db.Transaction>[
+        for (final TransactionItem i in _items)
+          db.Transaction(
+            receiptId: 0,
+            categoryId: _categoryIdFor(i.category),
+            itemName: i.name,
+            quantity: i.qty,
+            unitPrice: i.price.toDouble(),
+            totalPrice: i.subtotal.toDouble(),
+            discount: 0,
+            createdAt: DateTime.now(),
+          ),
+      ],
+    );
+
+    try {
+      await provider.addReceipt(receipt);
+    } catch (_) {
+      // Storage failure should not block the confirmation screen.
+    }
+
+    if (!mounted) {
+      return;
+    }
+    Navigator.pushReplacement(
+      context,
+      appRoute(
+        TransactionSavedScreen(
+          store: _store,
+          date: _date,
+          items: _items,
+          total: scan.parsed.total,
+          paymentMethod: scan.parsed.paymentMethod,
+        ),
+      ),
+    );
+  }
 
   /// Writes the edits back over the stored receipt and pops with `true`.
   ///
@@ -263,7 +428,7 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
   /// evidence behind it. Popping with `true` is what tells the detail screen to
   /// reload its copy.
   Future<void> _saveEdits() async {
-    final db.Receipt existing = widget.receipt;
+    final db.Receipt existing = widget.receipt!;
     final ReceiptProvider provider =
         Provider.of<ReceiptProvider>(context, listen: false);
 
@@ -493,12 +658,16 @@ class _StoreCard extends StatelessWidget {
 class _ItemCard extends StatelessWidget {
   const _ItemCard({
     required this.item,
+    required this.needsReview,
     required this.onEdit,
     required this.onCategoryTap,
     required this.onDelete,
   });
 
   final TransactionItem item;
+
+  /// True when the classifier flagged this item's category as unreliable.
+  final bool needsReview;
 
   /// Tapping the card opens the item editor (name, qty, price, category).
   final VoidCallback onEdit;
@@ -567,13 +736,38 @@ class _ItemCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      InkWell(
-                        onTap: onCategoryTap,
-                        borderRadius: BorderRadius.circular(8),
-                        child: CategoryChip(
-                          category: item.category,
-                          dense: true,
-                        ),
+                      Row(
+                        children: <Widget>[
+                          InkWell(
+                            onTap: onCategoryTap,
+                            borderRadius: BorderRadius.circular(8),
+                            child: CategoryChip(
+                              category: item.category,
+                              dense: true,
+                            ),
+                          ),
+                          if (needsReview) ...<Widget>[
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.info_outline,
+                              size: 12,
+                              color: AppColors.amber,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Perlu dicek',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.amber,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ],
                   ),
@@ -609,6 +803,261 @@ class _ItemCard extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Collapsible view of the raw OCR text behind the parsed items.
+///
+/// Kept on the review screen on purpose: when an item looks wrong, the fastest
+/// way to tell whether the OCR or the parser is at fault is to read the text the
+/// parser actually received.
+class _OcrTextViewer extends StatefulWidget {
+  const _OcrTextViewer({required this.raw, required this.parsed});
+
+  final OcrRawResult raw;
+  final ParsedReceipt parsed;
+
+  @override
+  State<_OcrTextViewer> createState() => _OcrTextViewerState();
+}
+
+enum _OcrView { text, geometry, parser }
+
+class _OcrTextViewerState extends State<_OcrTextViewer> {
+  _OcrView _view = _OcrView.text;
+
+  /// Raw text plus each line's bounding box. The boxes are what the parser uses
+  /// to decide which price belongs to which product, so they are the first thing
+  /// to look at when an item comes out with the wrong price.
+  String get _geometryDump {
+    final StringBuffer buffer = StringBuffer();
+    buffer.writeln('== BARIS + KOORDINAT (${widget.raw.lines.length} baris) ==');
+    buffer.writeln('left  top  right bottom | teks');
+    for (final OcrLine line in widget.raw.lines) {
+      buffer.writeln(
+        '${line.left.toStringAsFixed(0).padLeft(5)} '
+        '${line.top.toStringAsFixed(0).padLeft(5)} '
+        '${line.right.toStringAsFixed(0).padLeft(5)} '
+        '${line.bottom.toStringAsFixed(0).padLeft(5)} | ${line.text}',
+      );
+    }
+    return buffer.toString();
+  }
+
+  /// What the parser actually made of the OCR output: which reconstruction won,
+  /// every rebuilt row, and the numbers it read from each row.
+  String get _parserDump {
+    final StringBuffer buffer = StringBuffer();
+    buffer.writeln('sumber: ${widget.parsed.source}');
+    buffer.writeln(
+      'total=${widget.parsed.total} '
+      'items=${widget.parsed.itemsTotal} '
+      'diskon=${widget.parsed.discountTotal}',
+    );
+    buffer.writeln();
+    buffer.writeln('== BARIS HASIL REKONSTRUKSI ==');
+    for (final String row in widget.parsed.rowDump) {
+      buffer.writeln(row);
+    }
+    buffer.writeln();
+    buffer.writeln('== ITEM TERBACA ==');
+    for (final ParsedItem item in widget.parsed.items) {
+      buffer.writeln(
+        '${item.name} | qty=${item.qty} '
+        'harga=${item.price} total=${item.lineTotal}',
+      );
+    }
+    return buffer.toString();
+  }
+
+  String get _diagnostic {
+    final StringBuffer buffer = StringBuffer();
+    buffer.writeln('== TEKS MENTAH ==');
+    buffer.writeln(
+      widget.raw.fullText.trim().isEmpty
+          ? '(tidak ada teks)'
+          : widget.raw.fullText.trim(),
+    );
+    buffer.writeln();
+    buffer.write(_geometryDump);
+    buffer.writeln();
+    buffer.write(_parserDump);
+    return buffer.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.card,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        iconColor: AppColors.textMuted,
+        collapsedIconColor: AppColors.textMuted,
+        title: Text(
+          'Teks OCR',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: AppColors.textDark,
+          ),
+        ),
+        subtitle: Text(
+          'Ketuk untuk memeriksa hasil pembacaan mentah',
+          style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
+        ),
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              _ModeChip(
+                label: 'Teks',
+                selected: _view == _OcrView.text,
+                onTap: () => setState(() => _view = _OcrView.text),
+              ),
+              const SizedBox(width: 8),
+              _ModeChip(
+                label: 'Koordinat',
+                selected: _view == _OcrView.geometry,
+                onTap: () => setState(() => _view = _OcrView.geometry),
+              ),
+              const SizedBox(width: 8),
+              _ModeChip(
+                label: 'Baris parser',
+                selected: _view == _OcrView.parser,
+                onTap: () => setState(() => _view = _OcrView.parser),
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Salin',
+                icon: Icon(Icons.copy_all_outlined,
+                    size: 18, color: AppColors.textMuted),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: _diagnostic));
+                  if (!context.mounted) {
+                    return;
+                  }
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Teks OCR disalin ke clipboard'),
+                      duration: Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.bg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: SelectableText(
+              switch (_view) {
+                _OcrView.text => _rawTextOnly,
+                _OcrView.geometry => _geometryDump,
+                _OcrView.parser => _parserDump,
+              },
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.45,
+                fontFamily: 'monospace',
+                color: AppColors.textLabel,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String get _rawTextOnly {
+    final String text = widget.raw.fullText.trim();
+    return text.isEmpty ? '(tidak ada teks)' : text;
+  }
+}
+
+class _ModeChip extends StatelessWidget {
+  const _ModeChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.iconBox : AppColors.bg,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: selected ? AppColors.navy : AppColors.textMuted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Non-fatal parser complaints, shown above the item list during a scan.
+class _ParseWarnings extends StatelessWidget {
+  const _ParseWarnings({required this.warnings});
+
+  final List<String> warnings;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.amberSoft,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.orange.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Icon(Icons.info_outline, size: 18, color: AppColors.amber),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                for (final String warning in warnings)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      warning,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: AppColors.amber,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

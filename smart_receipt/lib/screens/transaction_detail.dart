@@ -56,7 +56,7 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
     final bool? saved = await Navigator.push<bool>(
       context,
       appRoute(
-        ReviewTransactionScreen(
+        ReviewTransactionScreen.edit(
           receipt: receipt,
           categoryName: provider.categoryNameFor,
         ),

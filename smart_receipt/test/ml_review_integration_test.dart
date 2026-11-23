@@ -109,7 +109,7 @@ Future<void> _pumpReview(
   ItemClassifier? classifier,
   db.Receipt receipt,
 ) async {
-  final Widget screen = ReviewTransactionScreen(
+  final Widget screen = ReviewTransactionScreen.edit(
     receipt: receipt,
     categoryName: kCategoryNameForId,
   );

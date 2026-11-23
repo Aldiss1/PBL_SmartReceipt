@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../ml/item_classifier.dart';
 import '../models/models.dart';
+import '../navigation/app_route.dart';
 import '../ocr/ocr_service.dart';
 import '../ocr/receipt_parser.dart';
 import '../services/receipt_image_store.dart';
@@ -10,6 +11,7 @@ import '../theme/app_colors.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/receipt_photo_preview.dart';
 import '../theme/theme_controller.dart';
+import 'review_transaction.dart';
 
 /// Mengklasifikasi setiap item struk menjadi satu [ItemPrediction].
 ///
@@ -80,14 +82,12 @@ class _CategoryClassificationScreenState
 
   /// Membuka layar review dengan prediksi yang baru dihitung.
   ///
-  /// Satu-satunya titik navigasi keluar layar ini. Mode scan
-  /// `ReviewTransactionScreen(scan: ..., predictions: ...)` baru digabungkan
-  /// pada Task 5, jadi panggilan `Navigator.push` ke sana belum bisa ditulis di
-  /// sini tanpa membuat seluruh suite gagal dikompilasi.
+  /// Satu-satunya titik navigasi keluar layar ini.
   void _openReview() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Layar review belum tersambung ke alur scan.'),
+    Navigator.push(
+      context,
+      appRoute(
+        ReviewTransactionScreen(scan: widget.scan, predictions: _predictions),
       ),
     );
   }

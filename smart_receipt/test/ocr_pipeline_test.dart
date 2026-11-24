@@ -401,6 +401,68 @@ void main() {
       );
     });
 
+    test('flattened copy removes isolated speckles', () async {
+      // A single dark pixel on an otherwise blank sheet is thermal noise, not a
+      // character; the recognizer would read it as punctuation.
+      final img.Image photo = img.Image(width: 600, height: 900);
+      for (int y = 0; y < 900; y++) {
+        for (int x = 0; x < 600; x++) {
+          final int v = 238 + (x * 8 ~/ 600);
+          photo.setPixelRgb(x, y, v, v, v);
+        }
+      }
+      photo.setPixelRgb(300, 450, 10, 10, 10);
+      photo.setPixelRgb(301, 450, 10, 10, 10);
+      photo.setPixelRgb(300, 451, 10, 10, 10);
+      photo.setPixelRgb(301, 451, 10, 10, 10);
+      final String src = await write(photo, 'flat_speck.jpg');
+      final String out = '${tmp.path}/flat_speck_out.jpg';
+      await ImagePreprocessor().prepareFlattened(
+        preparedPath: src,
+        outputPath: out,
+      );
+      final img.Image decoded =
+          img.decodeImage(await File(out).readAsBytes())!;
+      int dark = 0;
+      for (int y = 0; y < decoded.height; y++) {
+        for (int x = 0; x < decoded.width; x++) {
+          if (decoded.getPixel(x, y).r < 128) dark++;
+        }
+      }
+      expect(dark, 0);
+    });
+
+    test('flattened copy bridges a one-pixel break in a stroke', () async {
+      // A fold line cuts a horizontal stroke in half. Closing reconnects it so
+      // the recognizer sees one glyph instead of two fragments.
+      final img.Image photo = img.Image(width: 600, height: 300);
+      img.fill(photo, color: img.ColorRgb8(242, 242, 242));
+      img.fillRect(photo,
+          x1: 100,
+          y1: 150,
+          x2: 500,
+          y2: 158,
+          color: img.ColorRgb8(20, 20, 20));
+      // One-pixel vertical slice erased, as if a crease crossed the stroke.
+      img.fillRect(photo,
+          x1: 298,
+          y1: 150,
+          x2: 299,
+          y2: 158,
+          color: img.ColorRgb8(242, 242, 242));
+      final String src = await write(photo, 'flat_break.jpg');
+      final String out = '${tmp.path}/flat_break_out.jpg';
+      await ImagePreprocessor().prepareFlattened(
+        preparedPath: src,
+        outputPath: out,
+      );
+      final img.Image decoded =
+          img.decodeImage(await File(out).readAsBytes())!;
+      // The gap column must now be dark: the stroke is continuous.
+      final int gap = decoded.getPixel(298, 154).r.toInt();
+      expect(gap, lessThan(128));
+    });
+
     test('detects the receipt paper on a dark keyboard background', () async {
       // A photo taken on a keyboard: dark keys around a bright sheet. Ink-based
       // detection used to swallow the keys; paper-based detection must not.

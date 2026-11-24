@@ -696,6 +696,8 @@ class ImagePreprocessor {
       }
     }
 
+    _despeckle(binary);
+    _closeHorizontally(binary);
     _clearBorderConnectedDark(binary);
 
     final File out = File(outputPath);
@@ -725,6 +727,107 @@ class ImagePreprocessor {
         integral[y0 * (w + 1) + x1] -
         integral[y1 * (w + 1) + x0] +
         integral[y0 * (w + 1) + x0];
+  }
+
+  /// Removes tiny dark blobs left by thermal noise and JPEG ringing.
+  ///
+  /// A blob is cleared when it covers fewer than [minArea] pixels. Counting
+  /// neighbours instead would not work: a 2×2 speck has three dark neighbours
+  /// per pixel, exactly like the corner of a real stroke. Component size does
+  /// separate them, because every glyph ML Kit reads is far larger than
+  /// [minArea] at the sizes this pipeline feeds it.
+  void _despeckle(img.Image binary, {int minArea = 6}) {
+    final int w = binary.width;
+    final int h = binary.height;
+    final int total = w * h;
+    final List<bool> visited = List<bool>.filled(total, false);
+    final List<int> stack = <int>[];
+    final List<int> component = <int>[];
+
+    for (int start = 0; start < total; start++) {
+      if (visited[start]) continue;
+      final int sx = start % w;
+      final int sy = start ~/ w;
+      if (binary.getPixel(sx, sy).r >= 128) {
+        visited[start] = true;
+        continue;
+      }
+      component.clear();
+      stack.add(start);
+      visited[start] = true;
+      while (stack.isNotEmpty) {
+        final int index = stack.removeLast();
+        component.add(index);
+        final int x = index % w;
+        final int y = index ~/ w;
+        for (int dy = -1; dy <= 1; dy++) {
+          for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dy == 0) continue;
+            final int nx = x + dx;
+            final int ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            final int n = ny * w + nx;
+            if (visited[n]) continue;
+            if (binary.getPixel(nx, ny).r >= 128) continue;
+            visited[n] = true;
+            stack.add(n);
+          }
+        }
+      }
+      if (component.length < minArea) {
+        for (final int index in component) {
+          final img.Pixel p = binary.getPixel(index % w, index ~/ w);
+          p.r = 255;
+          p.g = 255;
+          p.b = 255;
+        }
+      }
+    }
+  }
+
+  /// Bridges short horizontal breaks, as left by a thin fold line.
+  ///
+  /// A run of light pixels is filled when it is bounded by dark pixels on both
+  /// sides and is no longer than [maxGap]. The gap is wider than the crease
+  /// itself because JPEG encoding smears a one-pixel line into two or three.
+  ///
+  /// Horizontal only: receipt text is read left to right, and a vertical
+  /// closing would merge adjacent text lines into one blob. Inter-character
+  /// spacing at receipt font sizes is wider than [maxGap], so glyphs stay apart.
+  void _closeHorizontally(img.Image binary, {int maxGap = 3}) {
+    final int w = binary.width;
+    final int h = binary.height;
+    final List<int> source = List<int>.filled(w * h, 255);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        source[y * w + x] = binary.getPixel(x, y).r.toInt();
+      }
+    }
+    for (int y = 0; y < h; y++) {
+      int x = 0;
+      while (x < w) {
+        if (source[y * w + x] < 128) {
+          x++;
+          continue;
+        }
+        final int runStart = x;
+        while (x < w && source[y * w + x] >= 128) {
+          x++;
+        }
+        final int runLength = x - runStart;
+        final bool bounded =
+            runStart > 0 && x < w && source[y * w + runStart - 1] < 128 &&
+                source[y * w + x] < 128;
+        if (bounded && runLength <= maxGap) {
+          for (int fill = runStart; fill < x; fill++) {
+            final img.Pixel p = binary.getPixel(fill, y);
+            p.r = 0;
+            p.g = 0;
+            p.b = 0;
+          }
+        }
+      }
+    }
   }
 
   /// Flood-fills dark pixels that touch the frame border to white.

@@ -1716,6 +1716,19 @@ class ReceiptParser {
         continue;
       }
 
+      // `18` + `000` -> `18000` — OCR can drop the thousands separator
+      // outright and split on the space instead. Only joined when the first
+      // part is short (a quantity-sized number), the second is exactly three
+      // digits, and the pair ends the row, so a name like `TELUR 1 500`
+      // mid-row is not silently welded into `1500`.
+      if (i + 2 == tokens.length &&
+          RegExp(r'^\d{1,2}$').hasMatch(token) &&
+          RegExp(r'^\d{3}$').hasMatch(tokens[i + 1])) {
+        out.add('$token${tokens[i + 1]}');
+        i++;
+        continue;
+      }
+
       out.add(token);
     }
     return out;

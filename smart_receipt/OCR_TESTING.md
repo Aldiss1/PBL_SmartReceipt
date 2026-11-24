@@ -186,6 +186,24 @@ mengembalikan item beserta harganya, tetapi nama yang tersisa di `vald_10`
 tetap berbeda dari anotasi (`XLB Org Pork` vs `XLB Org Pork 10x`, dan
 sejenisnya), sehingga tidak ada nama baru yang cocok.
 
+## Putaran kedua — join angka berpemisah spasi
+
+Setelah set E didiagnosis (putaran kedua, `vale_05` dan `valc_08`), ditemukan
+cacat ketiga: `_joinSplitAmounts` hanya menggabungkan angka yang dipisah
+**dengan pemisah** (`18,` + `000`, `18` + `.000`), tetapi tidak menangani
+pemisahan **spasi polos** — OCR yang menjatuhkan titik ribuan lalu memecah pada
+spasi. `1 LIPTON ICE TEA DEL 49 182` menghasilkan dua angka `[49, 182]`
+sehingga harga item salah.
+
+Perbaikan: pasangan `1–2 digit` + `tepat 3 digit` di **akhir baris** digabung
+(`49 182` → `49182`). Pasangan di tengah baris tidak digabung, supaya nama
+seperti `TELUR 1 500` tidak diselempapkan menjadi `1500`.
+
+Efek terukur: harga `vale_05` LIPTON kini `49182` (sebelumnya dua angka
+terpisah, sehingga harga salah). Metrik agregat keenam set **tidak berubah** —
+cacat ini merusak harga, bukan jumlah item, dan struk yang memuatnya sudah
+gagal di tahap lain (anotasi dan kualitas foto).
+
 ## Batas yang diketahui
 
 - **Domain CORD adalah restoran berbahasa Inggris.** Hanya **3** foto di

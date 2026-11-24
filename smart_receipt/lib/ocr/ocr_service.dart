@@ -345,6 +345,21 @@ class OcrService {
       }
       variants.add(binarized);
 
+      // A creased receipt loses text inside fold shadows, which the global
+      // binarisation above cannot recover. Flattening the illumination first
+      // and thresholding locally gives the vote a reading from those regions.
+      try {
+        final String flattenedPath = '${dir.path}/ocr_flat_$stamp.jpg';
+        await _preprocessor.prepareFlattened(
+          preparedPath: quality.preparedPath,
+          outputPath: flattenedPath,
+        );
+        tempFiles.add(flattenedPath);
+        variants.add(correctOcrText(await _engine.recognize(flattenedPath)));
+      } catch (_) {
+        // Best-effort: the vote still works with the variants it has.
+      }
+
       final OcrRawResult voted = combineAmountVotes(raw, variants);
       final ParsedReceipt votedParsed = _parser.parse(voted);
       if (candidateBeats(

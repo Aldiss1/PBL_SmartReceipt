@@ -253,6 +253,154 @@ void main() {
       expect(decoded!.width, r.width);
     });
 
+    test('flattened copy removes a lighting gradient across the paper',
+        () async {
+      // Paper that fades from bright on the left to dim on the right, the way a
+      // creased receipt looks under a lamp. Text is uniform dark.
+      final img.Image photo = img.Image(width: 900, height: 1200);
+      for (int y = 0; y < 1200; y++) {
+        for (int x = 0; x < 900; x++) {
+          final int v = (250 - (x * 120 ~/ 900)).clamp(0, 255);
+          photo.setPixelRgb(x, y, v, v, v);
+        }
+      }
+      for (int y = 80; y < 1120; y += 40) {
+        img.fillRect(photo,
+            x1: 80,
+            y1: y,
+            x2: 760,
+            y2: y + 10,
+            color: img.ColorRgb8(20, 20, 20));
+      }
+      final String src = await write(photo, 'flat_gradient.jpg');
+      final ImageQualityReport r = await ImagePreprocessor().prepare(
+        sourcePath: src,
+        outputPath: '${tmp.path}/flat_gradient_prepared.jpg',
+      );
+      final String out = '${tmp.path}/flat_gradient_out.jpg';
+      await ImagePreprocessor().prepareFlattened(
+        preparedPath: r.preparedPath,
+        outputPath: out,
+      );
+
+      final img.Image decoded =
+          img.decodeImage(await File(out).readAsBytes())!;
+      // Sample a paper-only strip (between two text lines), with a margin wide
+      // enough that the background estimate is not pulled down by nearby ink.
+      int leftSum = 0;
+      int rightSum = 0;
+      for (int y = 60; y < 75; y++) {
+        leftSum += decoded.getPixel(40, y).r.toInt();
+        rightSum += decoded.getPixel(840, y).r.toInt();
+      }
+      final double left = leftSum / 15;
+      final double right = rightSum / 15;
+      expect(left, greaterThan(240));
+      expect(right, greaterThan(240));
+      expect((left - right).abs(), lessThan(15));
+    });
+
+    test('flattened copy keeps text inside a shadow band', () async {
+      // A crease shadow darkens the middle third. Text there must survive.
+      final img.Image photo = _receiptImage(width: 900, height: 1200);
+      for (int y = 400; y < 800; y++) {
+        for (int x = 0; x < 900; x++) {
+          final img.Pixel p = photo.getPixel(x, y);
+          p.r = (p.r * 0.45).round();
+          p.g = (p.g * 0.45).round();
+          p.b = (p.b * 0.45).round();
+        }
+      }
+      final String src = await write(photo, 'flat_shadow.jpg');
+      final ImageQualityReport r = await ImagePreprocessor().prepare(
+        sourcePath: src,
+        outputPath: '${tmp.path}/flat_shadow_prepared.jpg',
+      );
+      final String out = '${tmp.path}/flat_shadow_out.jpg';
+      await ImagePreprocessor().prepareFlattened(
+        preparedPath: r.preparedPath,
+        outputPath: out,
+      );
+
+      final img.Image decoded =
+          img.decodeImage(await File(out).readAsBytes())!;
+      int darkInShadow = 0;
+      int darkOutside = 0;
+      for (int y = 420; y < 780; y++) {
+        for (int x = 100; x < 700; x++) {
+          if (decoded.getPixel(x, y).r < 80) darkInShadow++;
+        }
+      }
+      for (int y = 80; y < 380; y++) {
+        for (int x = 100; x < 700; x++) {
+          if (decoded.getPixel(x, y).r < 80) darkOutside++;
+        }
+      }
+      // Same amount of text in both regions; the shadow must not erase it.
+      expect(darkInShadow, greaterThan((darkOutside * 0.6).round()));
+      expect(darkInShadow, lessThan((darkOutside * 1.6).round()));
+    });
+
+    test('flattened output keeps the source dimensions', () async {
+      final String src = await write(_receiptImage(), 'flat_size.jpg');
+      final ImageQualityReport r = await ImagePreprocessor().prepare(
+        sourcePath: src,
+        outputPath: '${tmp.path}/flat_size_prepared.jpg',
+      );
+      final String out = '${tmp.path}/flat_size_out.jpg';
+      await ImagePreprocessor().prepareFlattened(
+        preparedPath: r.preparedPath,
+        outputPath: out,
+      );
+      final img.Image? decoded =
+          img.decodeImage(await File(out).readAsBytes());
+      expect(decoded, isNotNull);
+      expect(decoded!.width, r.width);
+      expect(decoded.height, r.height);
+    });
+
+    test('flattened copy of a blank sheet stays white', () async {
+      // No ink at all, only the gentle lighting gradient every photo has:
+      // Sauvola must not invent specks on flat paper.
+      final img.Image photo = img.Image(width: 600, height: 900);
+      for (int y = 0; y < 900; y++) {
+        for (int x = 0; x < 600; x++) {
+          final int v = 236 + (x * 10 ~/ 600);
+          photo.setPixelRgb(x, y, v, v, v);
+        }
+      }
+      final String src = await write(photo, 'flat_blank.jpg');
+      final ImageQualityReport r = await ImagePreprocessor().prepare(
+        sourcePath: src,
+        outputPath: '${tmp.path}/flat_blank_prepared.jpg',
+      );
+      final String out = '${tmp.path}/flat_blank_out.jpg';
+      final String written = await ImagePreprocessor().prepareFlattened(
+        preparedPath: r.preparedPath,
+        outputPath: out,
+      );
+      expect(written, out);
+      final img.Image decoded =
+          img.decodeImage(await File(out).readAsBytes())!;
+      int dark = 0;
+      for (int y = 0; y < decoded.height; y++) {
+        for (int x = 0; x < decoded.width; x++) {
+          if (decoded.getPixel(x, y).r < 128) dark++;
+        }
+      }
+      expect(dark, lessThan(decoded.width * decoded.height * 0.01));
+    });
+
+    test('flattened copy of a missing file raises a readable error', () async {
+      await expectLater(
+        ImagePreprocessor().prepareFlattened(
+          preparedPath: '${tmp.path}/does_not_exist.jpg',
+          outputPath: '${tmp.path}/out.jpg',
+        ),
+        throwsA(isA<ImageQualityException>()),
+      );
+    });
+
     test('detects the receipt paper on a dark keyboard background', () async {
       // A photo taken on a keyboard: dark keys around a bright sheet. Ink-based
       // detection used to swallow the keys; paper-based detection must not.

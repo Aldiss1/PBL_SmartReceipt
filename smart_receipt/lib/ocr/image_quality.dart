@@ -593,6 +593,140 @@ class ImagePreprocessor {
     return outputPath;
   }
 
+  /// Produces a binarised copy that survives the creases and shadows of a
+  /// crumpled receipt.
+  ///
+  /// A fold shadow is a low-frequency brightness gradient, while print is
+  /// high-frequency. Dividing each pixel by a heavily blurred estimate of the
+  /// background removes the shadow and leaves the strokes. A global threshold
+  /// then fails on the normalised image only where paper and ink are equally
+  /// lit, so Sauvola's local threshold is used instead: it adapts to the local
+  /// mean and standard deviation, which is what keeps text inside a shadow from
+  /// vanishing.
+  ///
+  /// Only used as an extra OCR variant when the first pass reads too little.
+  Future<String> prepareFlattened({
+    required String preparedPath,
+    required String outputPath,
+    double k = 0.2,
+  }) async {
+    final img.Image? decoded = await _decode(preparedPath);
+    if (decoded == null) {
+      return preparedPath;
+    }
+
+    final int w = decoded.width;
+    final int h = decoded.height;
+    if (w < 3 || h < 3) {
+      return preparedPath;
+    }
+
+    // 1. Single-channel source: the channel with the largest ink/paper contrast.
+    //    Thermal ink is often bluish while the photo is yellowish, so plain
+    //    luminance can lose strokes that one channel still holds.
+    final List<int> gray = List<int>.filled(w * h, 0);
+    int minLevel = 255;
+    int maxLevel = 0;
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        final img.Pixel p = decoded.getPixel(x, y);
+        final int value = math.max(
+          math.max(p.r.toInt(), p.g.toInt()),
+          p.b.toInt(),
+        );
+        gray[y * w + x] = value;
+        if (value < minLevel) minLevel = value;
+        if (value > maxLevel) maxLevel = value;
+      }
+    }
+    // A washed-out capture with no real contrast has nothing to flatten.
+    if (maxLevel - minLevel < 8) {
+      return preparedPath;
+    }
+
+    // 2. Background estimate by a large box blur over an integral image, then
+    //    divide it out: out = 255 × px / background.
+    final int radius = math.max(8, w ~/ 20);
+    final List<int> integral = _integralOf(gray, w, h);
+    final List<int> flat = List<int>.filled(w * h, 255);
+    for (int y = 0; y < h; y++) {
+      final int y0 = math.max(0, y - radius);
+      final int y1 = math.min(h, y + radius + 1);
+      for (int x = 0; x < w; x++) {
+        final int x0 = math.max(0, x - radius);
+        final int x1 = math.min(w, x + radius + 1);
+        final int count = (x1 - x0) * (y1 - y0);
+        final double background =
+            _rectSum(integral, w, x0, y0, x1, y1) / count;
+        if (background < 1) continue;
+        final double normalised = gray[y * w + x] * 255.0 / background;
+        flat[y * w + x] = normalised.clamp(0, 255).round();
+      }
+    }
+
+    // 3. Sauvola local threshold over the flattened image.
+    final List<int> flatIntegral = _integralOf(flat, w, h);
+    final List<int> flatSquareIntegral = _integralOf(
+      flat.map((int v) => v * v).toList(growable: false),
+      w,
+      h,
+    );
+    const int sauvolaWindow = 31;
+    const double dynamicRange = 128;
+    final img.Image binary = img.Image(width: w, height: h, numChannels: 3);
+    for (int y = 0; y < h; y++) {
+      final int y0 = math.max(0, y - sauvolaWindow ~/ 2);
+      final int y1 = math.min(h, y + sauvolaWindow ~/ 2 + 1);
+      for (int x = 0; x < w; x++) {
+        final int x0 = math.max(0, x - sauvolaWindow ~/ 2);
+        final int x1 = math.min(w, x + sauvolaWindow ~/ 2 + 1);
+        final int count = (x1 - x0) * (y1 - y0);
+        final double sum = _rectSum(flatIntegral, w, x0, y0, x1, y1).toDouble();
+        final double sumSq =
+            _rectSum(flatSquareIntegral, w, x0, y0, x1, y1).toDouble();
+        final double mean = sum / count;
+        final double variance = math.max(0, sumSq / count - mean * mean);
+        final double stdDev = math.sqrt(variance);
+        final double threshold = mean * (1 + k * (stdDev / dynamicRange - 1));
+        final int value = flat[y * w + x] < threshold ? 0 : 255;
+        final img.Pixel p = binary.getPixel(x, y);
+        p.r = value;
+        p.g = value;
+        p.b = value;
+      }
+    }
+
+    _clearBorderConnectedDark(binary);
+
+    final File out = File(outputPath);
+    out.parent.createSync(recursive: true);
+    await out.writeAsBytes(img.encodeJpg(binary, quality: 92));
+    return outputPath;
+  }
+
+  /// Integral image of a single-channel buffer, with a leading zero row and
+  /// column so rectangle sums need no special case at the border.
+  List<int> _integralOf(List<int> gray, int w, int h) {
+    final List<int> integral = List<int>.filled((w + 1) * (h + 1), 0);
+    for (int y = 0; y < h; y++) {
+      int rowSum = 0;
+      for (int x = 0; x < w; x++) {
+        rowSum += gray[y * w + x];
+        integral[(y + 1) * (w + 1) + (x + 1)] =
+            integral[y * (w + 1) + (x + 1)] + rowSum;
+      }
+    }
+    return integral;
+  }
+
+  /// Sum of the half-open rectangle [x0,x1) × [y0,y1) from an integral image.
+  int _rectSum(List<int> integral, int w, int x0, int y0, int x1, int y1) {
+    return integral[y1 * (w + 1) + x1] -
+        integral[y0 * (w + 1) + x1] -
+        integral[y1 * (w + 1) + x0] +
+        integral[y0 * (w + 1) + x0];
+  }
+
   /// Flood-fills dark pixels that touch the frame border to white.
   ///
   /// Printed text always sits inside the paper margin, so a dark blob connected

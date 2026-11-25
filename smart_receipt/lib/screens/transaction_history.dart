@@ -138,6 +138,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     final List<db.Receipt> results = _resultsFor(provider);
     final int total = provider.receipts.length;
     ThemeScope.watch(context);
+    CurrencyScope.watch(context);
 
     return Scaffold(
       key: ValueKey<AppPalette>(AppColors.palette),

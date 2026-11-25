@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 import '../models/receipt_filter.dart';
 import '../theme/app_colors.dart';
+import '../theme/currency_controller.dart';
 import '../widgets/app_widgets.dart';
 
 /// Opens the advanced filter sheet for the transaction history screen.
@@ -162,6 +163,7 @@ class _FilterSheetState extends State<_FilterSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     return Container(
       decoration: BoxDecoration(
         color: AppColors.bg,
@@ -242,7 +244,7 @@ class _FilterSheetState extends State<_FilterSheet> {
                 ],
               ),
               const SizedBox(height: 18),
-              const SheetLabel('Nominal Transaksi (Rp)'),
+              SheetLabel('Nominal Transaksi ($currency)'),
               const SizedBox(height: 8),
               Row(
                 children: <Widget>[

@@ -642,6 +642,7 @@ class _TrendCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final List<double> values =
         series.map((db.MonthlyTotal m) => m.total).toList();
     final List<String> labels =
@@ -660,7 +661,7 @@ class _TrendCard extends StatelessWidget {
           SectionHeader(
             title: 'Tren 6 Bulan',
             trailing: Text(
-              'dalam Rp',
+              'dalam $currency',
               style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
             ),
           ),

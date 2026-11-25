@@ -272,9 +272,15 @@ bash tool/ocr_assets.sh run heldout_wrinkle
 ```
 
 Degradasinya: gradien bayangan diagonal, warp sinusoidal (baris bergeser
-horizontal), dan garis lipatan tipis. Argumen ketiga dan keempat
-(`shadowStrength`, `waveAmplitude`) opsional; 0,55/6 terlalu ringan sehingga
-pass pertama masih dinilai kuat dan jalur retry tidak pernah berjalan.
+horizontal), garis lipatan tipis, dan kilau di sisi lipatan. Argumen ketiga dan
+keempat (`shadowStrength`, `waveAmplitude`) opsional; 0,55/6 terlalu ringan
+sehingga pass pertama masih dinilai kuat dan jalur retry tidak pernah berjalan.
+Pada 0,55/6 set ini justru lebih mudah daripada held-out D yang bersih — jadi
+jangan membacanya sebagai kondisi yang lebih sulit.
+
+Seed diturunkan dari **nama berkas**, bukan path, supaya set yang sama
+tereproduksi dari direktori mana pun. `test/wrinkle_fixture_test.dart` memaku
+nilai seed agar perubahan fungsi hash tidak diam-diam mengubah seluruh set.
 
 ### Hasil pengukuran (25 November 2026, `campus_pixel` API 36)
 
@@ -289,12 +295,21 @@ pass pertama masih dinilai kuat dan jalur retry tidak pernah berjalan.
 Held-out D bersih dengan varian aktif **sama persis** dengan angka yang sudah
 tercatat di atas: tidak ada regresi pada struk normal.
 
+Tabel ini diukur dengan generator versi pertama. Sesudahnya posisi kilau
+diperbaiki (semula menimpa garis lipatan sehingga lipatannya tidak terlihat);
+kedua lengan pengukuran memakai citra yang sama, jadi kesimpulan
+sebelum/sesudahnya tetap berlaku, tetapi mengulang perintah di atas sekarang
+menghasilkan set yang sedikit berbeda dan angkanya tidak akan identik.
+
 ### Kenapa variannya dibuang
 
 Varian flattened (illumination flattening + Sauvola + despeckle + closing)
-sempat diimplementasikan penuh dengan 9 unit test dan terbukti **dijalankan**
-(7 panggilan `recognize` vs 6 tanpa varian), tetapi **tidak mengubah satu pun
-hasil end-to-end** pada kedua tingkat degradasi.
+sempat diimplementasikan penuh dengan 8 unit test dan terbukti **dijalankan**
+(7 panggilan `recognize` vs 6 tanpa varian), tetapi **metrik agregatnya
+identik** pada kedua tingkat degradasi — recall, item count, total, CER, dan
+WER. Kesetaraan agregat tidak membuktikan tiap struk tidak berubah (selisih
+antar-struk bisa saling meniadakan), tetapi tidak ada satu pun metrik yang
+membaik, dan itu cukup untuk menolak varian ini.
 
 Sebabnya: `prepareBinarized` yang sudah dikirim **bukan** threshold global
 seperti yang diasumsikan rancangan awal, melainkan adaptive mean dengan jendela

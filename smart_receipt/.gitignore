@@ -46,8 +46,3 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
-
-# Generated creased-receipt fixtures (rebuilt with
-# `dart run tool/make_wrinkle_fixtures.dart test_assets/struk/heldout_d
-# test_assets/struk/heldout_wrinkle`)
-test_assets/struk/heldout_wrinkle/

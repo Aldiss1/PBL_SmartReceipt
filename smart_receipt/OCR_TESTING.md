@@ -205,6 +205,51 @@ terpisah, sehingga harga salah). Metrik agregat keenam set **tidak berubah** —
 cacat ini merusak harga, bukan jumlah item, dan struk yang memuatnya sudah
 gagal di tahap lain (anotasi dan kualitas foto).
 
+## Putaran ketiga — corrector merusak ukuran kemasan
+
+Setelah harness dev set dijalankan pada 25 November 2026, sembilan nama item
+dilaporkan "tidak ketemu" di tiga foto struk Indonesia. Ternyata **tiga di
+antaranya tidak pernah salah dibaca**: ML Kit membacanya benar, lalu
+`lib/ocr/ocr_text_corrector.dart` yang merusaknya.
+
+Aturan digit→huruf di posisi nama (`SAB0N` → `SABON`, `SOT0` → `SOTO`)
+mengganti digit yang berada di tepi kata bila sisi lainnya huruf. Aturan itu
+ikut mengenai ukuran kemasan yang berdiri sebagai token sendiri:
+
+| OCR (benar) | Corrector (merusak) |
+|---|---|
+| `SUSU UHT ULTRA 1L` | `SUSU UHT ULTRA IL` |
+| `TELUR AYAM NEGERI 1KG` | `TELUR AYAM NEGERI IKG` |
+| `BTR ABC AA 2PCS` | `BTR ABC AA ZPCS` |
+
+**Perbaikan.** Dua hal, keduanya di corrector:
+
+1. `_packSizeMask` menandai karakter yang termasuk token `<angka><satuan>`
+   (`1L`, `1KG`, `2PCS`, `170ML`, `250S`, `85G`) dan substitusi digit→huruf
+   dilewati di sana. Aturan lama untuk nama produk tidak berubah.
+2. `_repairUnitLetters` mengembalikan satuan satu huruf yang salah baca
+   (`65C` → `65G`). Satuan dua huruf tidak disentuh, karena `cc` satuan sah dan
+   menebak `600CC` akan merusak bacaan yang benar.
+
+**Efek terukur** (dev set, `campus_pixel` API 36, 25 November 2026):
+
+| Metrik | Sebelum | Sesudah |
+|---|---|---|
+| Item name recall | 34/51 (66,7%) | **39/51 (76,5%)** |
+| Item count exact | 7/10 | 7/10 |
+| Total exact | 9/10 | 9/10 |
+| CER | 13,5% | **12,6%** |
+| WER | 23,9% | **20,0%** |
+
+Pada tiga struk Indonesia saja: recall **23/30 → 28/30**; CER Alfamart
+1,4% → **0,7%**, Indomaret 2,9% → **1,2%**, Superindo 3,8% → **2,3%**
+(Superindo kini 10/10 nama). Tidak ada metrik yang turun di set mana pun.
+
+Sisa tiga nama yang masih gagal: `17 OML` (OCR menyisipkan spasi di tengah
+angka), `TETUR ... NEGERT` (L→T dan I→T, salah baca asli), dan `KOPI KPL API`
+tanpa `65G` (ukuran hilang total dari OCR). Hanya yang pertama bisa diperbaiki
+di corrector.
+
 ## Batas yang diketahui
 
 - **Domain CORD adalah restoran berbahasa Inggris.** Hanya **3** foto di

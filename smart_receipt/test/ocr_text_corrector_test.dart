@@ -261,6 +261,48 @@ void main() {
       }
     });
 
+    test('a pack size whose number starts the token is left alone', () {
+      // The digit is at a word boundary with a letter on one side, which the
+      // digit→letter rule treated as an OCR misread: `1L` became `IL`, `1KG`
+      // became `IKG`, `2PCS` became `ZPCS`. These are correct readings, and
+      // damaging them loses real item names.
+      for (final String name in <String>[
+        'SUSU UHT ULTRA 1L',
+        'TELUR AYAM NEGERI 1KG',
+        'BTR ABC AA 2PCS',
+        'SHAMPO CLEAR 170ML',
+        'SARI ROTI TAWAR 400G',
+        'SABUN 300ML',
+      ]) {
+        expect(_fix(name), contains(name), reason: '$name must not be altered');
+      }
+    });
+
+    test('a pack size survives next to the price on the same line', () {
+      expect(_fix('SUSU UHT ULTRA 1L  22.500'), contains('SUSU UHT ULTRA 1L'));
+      expect(_fix('BTR ABC AA 2PCS  9.900'), contains('BTR ABC AA 2PCS'));
+    });
+
+    test('digit → letter still fixes a name that is not a pack size', () {
+      // The mask must not become a blanket exemption for leading digits.
+      expect(_fix('1NDOMIE GORENG  3.500'), contains('INDOMIE GORENG'));
+      expect(_fix('SAB0N LIFEBUOY  5.000'), contains('SABON LIFEBUOY'));
+      expect(_fix('1 SOT0 MEDAN-NASI  59.500'), contains('SOTO'));
+    });
+
+    test('a unit letter misread as a lookalike is repaired', () {
+      // ML Kit read the `G` of `65G` as `C`. Only a documented single-letter
+      // confusion is rewritten, and only when the result is a real unit.
+      expect(_fix('KOPI KAPAL API 65C  12.500'), contains('KOPI KAPAL API 65G'));
+      expect(_fix('KOPI KAPAL API 65C'), contains('65G'));
+    });
+
+    test('a two-letter unit is never guessed at', () {
+      // `cc` is a real unit, so `600CC` must not be "repaired" into `600CG`.
+      expect(_fix('OLI MOTOR 600CC'), contains('600CC'));
+      expect(_fix('AQUA 600ML'), contains('600ML'));
+    });
+
     test('a subtotal split by OCR is rejoined', () {
       // `SUB TOTAL` came back as `Sub Tota l`.
       expect(_fix('Sub Tota l 60.454'), contains('SUB TOTAL'));

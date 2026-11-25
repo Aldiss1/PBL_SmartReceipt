@@ -263,6 +263,11 @@ class _LineParts {
 /// adjacent character is a letter. This keeps `600ML` intact (`6` and `M` flank
 /// the `0` but `6` is a digit so no substitution on that position) and it also
 /// repairs `SOT0 MEDAN` → `SOTO MEDAN`, which the string-edge-only rule missed.
+///
+/// Digits inside a pack size (`1L`, `1KG`, `2PCS`, `170ML`) are exempt: there
+/// the number is part of the printed size, not a misread letter. Without that
+/// exemption `1L` became `IL`, `1KG` became `IKG`, and `2PCS` became `ZPCS`,
+/// which lost real item names on every receipt that printed them.
 String _fixNamePart(String name) {
   if (name.isEmpty) {
     return name;
@@ -275,11 +280,12 @@ String _fixNamePart(String name) {
   if (_isQuantityMultiplier(name.trim())) {
     return _fixAmountPart(name);
   }
+  final List<bool> inPackSize = _packSizeMask(name);
   final StringBuffer buf = StringBuffer();
   for (int i = 0; i < name.length; i++) {
     final String ch = name[i];
     final String? fix = _digitToLetter[ch];
-    if (fix != null) {
+    if (fix != null && !inPackSize[i]) {
       final bool prevLetter = isLetter(i - 1);
       final bool nextLetter = isLetter(i + 1);
       // Do not turn `1x` at the start of a string into `Ix`.
@@ -302,8 +308,55 @@ String _fixNamePart(String name) {
     }
     buf.write(ch);
   }
-  return buf.toString();
+  return _repairUnitLetters(buf.toString());
 }
+
+/// Marks every character that belongs to a pack-size token such as `1L`, `1KG`,
+/// `2PCS`, `170ML`, `250S` or `85G`.
+///
+/// The unit list mirrors [_packSize] so a token means the same thing here as it
+/// does when deciding whether something is an amount.
+List<bool> _packSizeMask(String name) {
+  final List<bool> mask = List<bool>.filled(name.length, false);
+  for (final RegExpMatch match in _packSizeToken.allMatches(name)) {
+    for (int i = match.start; i < match.end; i++) {
+      mask[i] = true;
+    }
+  }
+  return mask;
+}
+
+/// A whole pack-size token, anchored on word boundaries so `1L` matches inside
+/// `SUSU UHT ULTRA 1L` but `1NDOMIE` does not.
+final RegExp _packSizeToken = RegExp(
+  r'\b\d+(?:[.,]\d+)?(?:g|gr|kg|ml|l|s|pcs|lbr|lembar|sheet)\b',
+  caseSensitive: false,
+);
+
+/// Repairs a unit letter that OCR read as a lookalike: `65C` → `65G`.
+///
+/// Only a single-letter unit is considered, and only when the replacement is a
+/// unit this pipeline recognises. Two-letter units are left alone because `cc`
+/// is a legitimate unit and guessing at `600CC` would corrupt a correct reading.
+String _repairUnitLetters(String name) {
+  return name.replaceAllMapped(
+    RegExp(r'\b(\d+)([A-Za-z])\b'),
+    (Match match) {
+      final String unit = match.group(2)!;
+      final String? repaired = _unitLookalikes[unit.toUpperCase()];
+      if (repaired == null) {
+        return match.group(0)!;
+      }
+      final String candidate = '${match.group(1)}$repaired';
+      return _isPackSize(candidate) ? candidate : match.group(0)!;
+    },
+  );
+}
+
+/// Unit letters that OCR confuses, mapped to the unit they stand for.
+const Map<String, String> _unitLookalikes = <String, String>{
+  'C': 'G', // `65C` for `65G`
+};
 
 /// Digits that are visually similar to letters and frequently appear in
 /// product names due to OCR misreads.

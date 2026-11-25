@@ -277,6 +277,25 @@ struk asli. Struk Indonesia: **29/30**. Dua nama yang tersisa (`TETUR ... NEGERT
 dan `KOPI KPL API` tanpa `65G`) adalah salah baca ML Kit murni dan tidak bisa
 diperbaiki di corrector.
 
+## Putaran keempat — pengukuran yang jujur, simbol yang bisa dipilih
+
+Dua perbaikan lanjutan:
+
+1. **Fuzzy-match di harness.** Matcher hanya mengenali substring, jadi ML Kit
+   yang membaca `TETUR AYAM NEGERT` untuk `TELUR AYAM NEGERI 1KG` (tiga
+   substitusi atas 19 karakter — 84% utuh) dilaporkan gagal total. Setelah
+   containment gagal, nama kini tetap dihitung ketemu bila ≥ 84% karakternya
+   bertahan. `SABUN` untuk `SUSU` tetap gagal. Efek terukur (dev set):
+   item name recall **40/51 → 43/51 (84,3%)**; CER dan WER **tidak berubah**
+   (12,5% / 18,7%) — yang berubah hanya penilaian, bukan teks. Parser dan data
+   tersimpan tetap memakai apa yang benar-benar dibaca.
+2. **Pilihan simbol mata uang.** Tile "Mata Uang" di Settings kini membuka
+   lembar pilihan enam mata uang (IDR/USD/EUR/SGD/MYR/JPY), tersimpan lewat
+   `SharedPreferences`, dan simbolnya mengikuti di Beranda, Riwayat, Analisis,
+   Prediksi, Detail, dan Review. Hanya simbol yang berubah — tidak ada
+   konversi nilai. Tile "Bahasa" sengaja dibiarkan: Indonesia satu-satunya
+   bahasa yang didukung penuh.
+
 ## Batas yang diketahui
 
 - **Domain CORD adalah restoran berbahasa Inggris.** Hanya **3** foto di

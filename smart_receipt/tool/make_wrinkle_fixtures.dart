@@ -74,10 +74,14 @@ img.Image degradeReceipt(
 Future<void> main(List<String> args) async {
   if (args.length < 2) {
     stderr.writeln(
-        'Usage: dart run tool/make_wrinkle_fixtures.dart <in> <out>');
+        'Usage: dart run tool/make_wrinkle_fixtures.dart <in> <out> '
+        '[shadowStrength] [waveAmplitude]');
     exitCode = 64;
     return;
   }
+  final double shadowStrength =
+      args.length > 2 ? double.parse(args[2]) : 0.55;
+  final double waveAmplitude = args.length > 3 ? double.parse(args[3]) : 6;
   final Directory input = Directory(args[0]);
   final Directory output = Directory(args[1])..createSync(recursive: true);
   if (!input.existsSync()) {
@@ -101,9 +105,16 @@ Future<void> main(List<String> args) async {
     final img.Image? decoded = img.decodeImage(await file.readAsBytes());
     if (decoded == null) continue;
     final int seed = file.path.hashCode & 0x7fffffff;
-    final img.Image degraded = degradeReceipt(decoded, seed: seed);
+    final img.Image degraded = degradeReceipt(
+      decoded,
+      seed: seed,
+      shadowStrength: shadowStrength,
+      waveAmplitude: waveAmplitude,
+    );
     final String name = file.uri.pathSegments.last;
-    final File out = File('${output.path}/wrinkle_$name');
+    // Same basename as the source: the set lives in its own directory, and
+    // reusing the name lets the source's ground_truth.json be copied verbatim.
+    final File out = File('${output.path}/$name');
     await out.writeAsBytes(img.encodeJpg(degraded, quality: 92));
     written++;
   }

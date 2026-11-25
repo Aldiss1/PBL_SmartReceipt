@@ -85,6 +85,7 @@ karakter → CER 6,3%, sedangkan metrik "ketemu" akan melaporkannya 100% benar.
 | **Held-out C** (`struk/heldout_c/`) | 10 struk, seed 2026, tanpa A+B | **terbakar** selama pencarian bug |
 | **Held-out D** (`struk/heldout_d/`) | 10 struk, seed 2027, tanpa A+B+C | tidak dipakai tuning; diukur untuk baseline, lalu diukur ulang setelah perbaikan (angka pasca-perbaikan tereproduksi persis) |
 | **Held-out E** (`struk/heldout_e/`) | 10 struk, seed 2028, tanpa A–D | **final**: tidak pernah dipakai tuning apa pun, diukur **sekali** |
+| **Wrinkle** (`struk/heldout_wrinkle/`) | held-out D yang dirusak sintetis (bayangan diagonal, warp sinusoidal, garis lipatan) | **dibangkitkan, tidak di-commit** — lihat bagian "Set lecek sintetis" |
 
 Setiap kali set held-out dipakai untuk mencari bug, set itu harus diganti yang
 baru. Set held-out tidak masuk git (masing-masing ~20 MB) karena bisa dibuat
@@ -255,3 +256,57 @@ gagal di tahap lain (anotasi dan kualitas foto).
 
 Foto struk asli yang baru cukup ditaruh di folder set terkait, ditambahkan ke
 `ground_truth.json`, dan otomatis ikut terukur.
+
+## Set lecek sintetis — dan kenapa varian "flattened" tidak dikirim
+
+Struk yang lecek/kucel gagal dibaca karena bayangan lipatan, permukaan tidak
+rata, kilau, dan garis lipatan. Untuk mengukurnya tanpa memotret struk lecek
+baru, held-out D dirusak secara sintetis:
+
+```bash
+dart run tool/make_wrinkle_fixtures.dart \
+  test_assets/struk/heldout_d test_assets/struk/heldout_wrinkle 0.85 14
+cp test_assets/struk/heldout_d/ground_truth.json \
+  test_assets/struk/heldout_wrinkle/
+bash tool/ocr_assets.sh run heldout_wrinkle
+```
+
+Degradasinya: gradien bayangan diagonal, warp sinusoidal (baris bergeser
+horizontal), dan garis lipatan tipis. Argumen ketiga dan keempat
+(`shadowStrength`, `waveAmplitude`) opsional; 0,55/6 terlalu ringan sehingga
+pass pertama masih dinilai kuat dan jalur retry tidak pernah berjalan.
+
+### Hasil pengukuran (25 November 2026, `campus_pixel` API 36)
+
+| Kondisi | Item recall | Count exact | Total exact | CER | WER |
+|---|---|---|---|---|---|
+| Held-out D bersih, dengan varian | 31/45 | 9/10 | 8/10 | 15,3% | 32,8% |
+| Lecek 0,55/6, tanpa varian | 35/45 | 9/10 | 10/10 | 13,8% | 23,8% |
+| Lecek 0,55/6, dengan varian | 35/45 | 9/10 | 10/10 | 13,8% | 23,8% |
+| Lecek 0,85/14, tanpa varian | 25/45 | 9/10 | 8/10 | 18,8% | 39,3% |
+| Lecek 0,85/14, dengan varian | 25/45 | 9/10 | 8/10 | 18,8% | 39,3% |
+
+Held-out D bersih dengan varian aktif **sama persis** dengan angka yang sudah
+tercatat di atas: tidak ada regresi pada struk normal.
+
+### Kenapa variannya dibuang
+
+Varian flattened (illumination flattening + Sauvola + despeckle + closing)
+sempat diimplementasikan penuh dengan 9 unit test dan terbukti **dijalankan**
+(7 panggilan `recognize` vs 6 tanpa varian), tetapi **tidak mengubah satu pun
+hasil end-to-end** pada kedua tingkat degradasi.
+
+Sebabnya: `prepareBinarized` yang sudah dikirim **bukan** threshold global
+seperti yang diasumsikan rancangan awal, melainkan adaptive mean dengan jendela
+31 px. Jendela lokal itu sudah menetralkan gradien pencahayaan — persis masalah
+yang hendak diperbaiki flattening. Pada bayangan bertepi tajam, pembagi latar
+dari box blur juga ikut gelap di dalam pita bayangan, sehingga rasio tinta
+memang membaik tetapi teks yang dibaca ML Kit tetap sama.
+
+Sesuai gerbang yang disepakati sebelum implementasi ("bila set lecek tidak
+membaik, varian tidak di-merge"), kode varian di-revert. Yang dipertahankan:
+generator set uji ini, karena ia membuat setiap perubahan preprocessing
+berikutnya bisa diukur dengan cara yang sama.
+
+Rancangan dan rencana lengkapnya: `docs/superpowers/specs/2026-11-25-wrinkle-receipt-flattening-design.md`
+dan `docs/superpowers/plans/2026-11-25-wrinkle-receipt-flattening.md`.

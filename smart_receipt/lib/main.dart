@@ -96,13 +96,16 @@ class _SmartReceiptAppState extends State<SmartReceiptApp>
       ],
       child: ThemeScope(
         controller: themeController,
-        child: MaterialApp(
-          title: 'Smart Receipt',
-          debugShowCheckedModeBanner: false,
-          theme: _theme(AppPalette.light, Brightness.light),
-          darkTheme: _theme(AppPalette.dark, Brightness.dark),
-          themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-          home: const SplashScreen(),
+        child: CurrencyScope(
+          controller: currencyController,
+          child: MaterialApp(
+            title: 'Smart Receipt',
+            debugShowCheckedModeBanner: false,
+            theme: _theme(AppPalette.light, Brightness.light),
+            darkTheme: _theme(AppPalette.dark, Brightness.dark),
+            themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+            home: const SplashScreen(),
+          ),
         ),
       ),
     );

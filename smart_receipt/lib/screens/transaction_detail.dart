@@ -10,7 +10,7 @@ import '../models/models.dart';
 import '../models/receipt_model.dart' as db;
 import '../providers/receipt_provider.dart';
 import '../services/receipt_image_store.dart';
-import '../theme/theme_controller.dart';
+import '../theme/currency_controller.dart';
 import 'review_transaction.dart';
 
 /// Screen 8 - Transaction Detail.
@@ -122,6 +122,7 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
   }
 
   Future<bool?> _confirmDelete() {
+    final String currency = currencyController.symbol;
     return showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
@@ -131,7 +132,7 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
           style: TextStyle(color: AppColors.textDark),
         ),
         content: Text(
-          '${_transaction.store} • ${rupiah(_transaction.total)} akan dihapus '
+          '${_transaction.store} • ${rupiah(_transaction.total, symbol: currency)} akan dihapus '
           'beserta item dan foto struknya. Tindakan ini tidak bisa dibatalkan.',
           style: TextStyle(color: AppColors.textLabel, height: 1.45),
         ),
@@ -161,7 +162,7 @@ class _TransactionDetailScreenState extends State<TransactionDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final Transaction transaction = _transaction;
-    ThemeScope.watch(context);
+    CurrencyScope.watch(context);
     return Scaffold(
       key: ValueKey<AppPalette>(AppColors.palette),
       backgroundColor: AppColors.bg,
@@ -245,6 +246,7 @@ class _ReceiptHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final List<Color>? bannerGradient = AppColors.spendBannerGradient;
     return Container(
       padding: const EdgeInsets.all(20),
@@ -316,7 +318,7 @@ class _ReceiptHeader extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            rupiah(transaction.total),
+            rupiah(transaction.total, symbol: currency),
             style: TextStyle(
               fontSize: 30,
               fontWeight: FontWeight.w800,
@@ -450,6 +452,7 @@ class _ItemRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final Category c = categoryByName(item.category);
     return Column(
       children: <Widget>[
@@ -481,7 +484,7 @@ class _ItemRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${item.qty} × ${rupiah(item.price)} • ${item.category}',
+                      '${item.qty} × ${rupiah(item.price, symbol: currency)} • ${item.category}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11.5, color: AppColors.textMuted),
@@ -491,7 +494,7 @@ class _ItemRow extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               Text(
-                rupiah(item.subtotal),
+                rupiah(item.subtotal, symbol: currency),
                 style: TextStyle(
                   fontSize: 13.5,
                   fontWeight: FontWeight.w700,
@@ -514,6 +517,7 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -522,7 +526,7 @@ class _SummaryCard extends StatelessWidget {
       ),
       child: Column(
         children: <Widget>[
-          _row('Subtotal', rupiah(transaction.total)),
+          _row('Subtotal', rupiah(transaction.total, symbol: currency)),
           const SizedBox(height: 12),
           _row('Kategori', '${transaction.categories.length} kategori'),
           Padding(
@@ -541,7 +545,7 @@ class _SummaryCard extends StatelessWidget {
               ),
               const Spacer(),
               Text(
-                rupiah(transaction.total),
+                rupiah(transaction.total, symbol: currency),
                 style: TextStyle(
                   fontSize: 19,
                   fontWeight: FontWeight.w800,

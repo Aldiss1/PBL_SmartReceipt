@@ -16,6 +16,7 @@ import '../ocr/receipt_parser.dart';
 import '../providers/receipt_provider.dart';
 import '../services/receipt_image_store.dart';
 import '../theme/app_colors.dart';
+import '../theme/currency_controller.dart';
 import '../theme/theme_controller.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/receipt_photo_preview.dart';
@@ -256,8 +257,8 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
   @override
   Widget build(BuildContext context) {
     ThemeScope.watch(context);
+    CurrencyScope.watch(context);
     return Scaffold(
-      key: ValueKey<AppPalette>(AppColors.palette),
       backgroundColor: AppColors.bg,
       body: SafeArea(
         bottom: false,
@@ -679,6 +680,7 @@ class _ItemCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final Category c = categoryByName(item.category);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -729,7 +731,7 @@ class _ItemCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${item.qty} × ${rupiah(item.price)}',
+                        '${item.qty} × ${rupiah(item.price, symbol: currency)}',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppColors.textMuted,
@@ -777,7 +779,7 @@ class _ItemCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: <Widget>[
                     Text(
-                      rupiah(item.subtotal),
+                      rupiah(item.subtotal, symbol: currency),
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -1081,6 +1083,7 @@ class _TotalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -1089,14 +1092,14 @@ class _TotalCard extends StatelessWidget {
       ),
       child: Column(
         children: <Widget>[
-          _row('Subtotal item', rupiah(itemsTotal)),
+          _row('Subtotal item', rupiah(itemsTotal, symbol: currency)),
           const SizedBox(height: 10),
           _row(
             'Diskon & biaya lain',
             adjustment == 0
-                ? 'Rp0'
+                ? '${currency}0'
                 : '${adjustment < 0 ? '-' : '+'}'
-                    '${rupiah(adjustment.abs())}',
+                    '${rupiah(adjustment.abs(), symbol: currency)}',
           ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1114,7 +1117,7 @@ class _TotalCard extends StatelessWidget {
               ),
               const Spacer(),
               Text(
-                rupiah(total),
+                rupiah(total, symbol: currency),
                 style: TextStyle(
                   fontSize: 19,
                   fontWeight: FontWeight.w800,
@@ -1507,6 +1510,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     return Container(
       decoration: BoxDecoration(
         color: AppColors.bg,
@@ -1581,7 +1585,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                       label: 'Harga satuan',
                       controller: _price,
                       hint: '0',
-                      prefixText: 'Rp ',
+                      prefixText: '$currency ',
                       error: _priceError,
                       keyboardType: TextInputType.number,
                       inputFormatters: <TextInputFormatter>[
@@ -1664,7 +1668,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                     ),
                     const Spacer(),
                     Text(
-                      rupiah(_subtotal),
+                      rupiah(_subtotal, symbol: currency),
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w700,

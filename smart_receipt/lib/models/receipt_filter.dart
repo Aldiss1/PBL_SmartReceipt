@@ -91,7 +91,9 @@ class ReceiptFilter {
 
   /// One line for the summary bar, e.g.
   /// "1 Nov 2026 – 16 Nov 2026 · ≥ Rp10.000 · Indomaret".
-  String get summary {
+  ///
+  /// [symbol] follows the currency chosen in Settings.
+  String summaryOf(String symbol) {
     final List<String> parts = <String>[];
 
     final DateTimeRange? days = range;
@@ -107,11 +109,11 @@ class ReceiptFilter {
     final int? min = minAmount;
     final int? max = maxAmount;
     if (min != null && max != null) {
-      parts.add('${rupiah(min)} – ${rupiah(max)}');
+      parts.add('${rupiah(min, symbol: symbol)} – ${rupiah(max, symbol: symbol)}');
     } else if (min != null) {
-      parts.add('≥ ${rupiah(min)}');
+      parts.add('≥ ${rupiah(min, symbol: symbol)}');
     } else if (max != null) {
-      parts.add('≤ ${rupiah(max)}');
+      parts.add('≤ ${rupiah(max, symbol: symbol)}');
     }
 
     final String? shop = store;

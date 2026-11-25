@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// A currency the user can pick in Settings: its code, a display name, and
@@ -88,3 +88,24 @@ class CurrencyController extends ChangeNotifier {
 
 /// Single shared controller, like [themeController].
 final CurrencyController currencyController = CurrencyController();
+
+/// Exposes [currencyController] to the widget tree, so a screen showing an
+/// amount repaints when the currency choice changes.
+class CurrencyScope extends InheritedNotifier<CurrencyController> {
+  const CurrencyScope({
+    super.key,
+    required CurrencyController controller,
+    required super.child,
+  }) : super(notifier: controller);
+
+  /// Marks the calling widget as depending on the currency choice.
+  ///
+  /// Falls back to the global controller when no scope is above this widget
+  /// (widget tests push only the screen under test), so screens never crash
+  /// for lack of scope — the choice just stops being reactive there.
+  static CurrencyController watch(BuildContext context) {
+    final CurrencyController? controller =
+        context.dependOnInheritedWidgetOfExactType<CurrencyScope>()?.notifier;
+    return controller ?? currencyController;
+  }
+}

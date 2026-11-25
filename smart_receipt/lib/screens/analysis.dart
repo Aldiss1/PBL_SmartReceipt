@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/currency_controller.dart';
 import '../navigation/app_nav.dart';
 import '../navigation/app_route.dart';
 import '../widgets/app_widgets.dart';
@@ -298,6 +299,7 @@ class _TotalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final List<Color>? bannerGradient = AppColors.spendBannerGradient;
     return Container(
       padding: const EdgeInsets.all(20),
@@ -322,7 +324,7 @@ class _TotalCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            rupiah(period.total.round()),
+            rupiah(period.total.round(), symbol: currency),
             style: TextStyle(
               fontSize: 30,
               fontWeight: FontWeight.w800,
@@ -395,6 +397,7 @@ class _StatsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     return Row(
       children: <Widget>[
         Expanded(
@@ -410,7 +413,7 @@ class _StatsRow extends StatelessWidget {
           child: _MiniStat(
             icon: Icons.show_chart,
             label: 'Rata-rata / Hari',
-            value: rupiah(period.averagePerDay.round()),
+            value: rupiah(period.averagePerDay.round(), symbol: currency),
           ),
         ),
       ],

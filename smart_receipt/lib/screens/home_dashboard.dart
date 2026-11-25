@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/currency_controller.dart';
 import '../navigation/app_nav.dart';
 import '../navigation/app_route.dart';
 import '../widgets/app_widgets.dart';
@@ -46,6 +47,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
   }
 
   Future<void> _pickPeriod(ReceiptProvider provider) async {
+    final String currency = CurrencyScope.watch(context).symbol;
     final DateTime now = DateTime.now();
     final DateTime currentMonth = DateTime(now.year, now.month);
     final List<DateTime> months = provider.availableMonths;
@@ -97,7 +99,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                   ),
                 ),
                 subtitle: Text(
-                  '${provider.countAllTime} struk • ${rupiah(provider.totalAllTime.round())}',
+                  '${provider.countAllTime} struk • ${rupiah(provider.totalAllTime.round(), symbol: currency)}',
                   style: TextStyle(fontSize: 12, color: AppColors.textMuted),
                 ),
                 trailing: allTimeActive
@@ -116,7 +118,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                   ),
                 ),
                 subtitle: Text(
-                  '${provider.countThisMonth} struk • ${rupiah(provider.totalThisMonth.round())}',
+                  '${provider.countThisMonth} struk • ${rupiah(provider.totalThisMonth.round(), symbol: currency)}',
                   style: TextStyle(fontSize: 12, color: AppColors.textMuted),
                 ),
                 trailing: !allTimeActive &&
@@ -140,7 +142,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
                       ),
                     ),
                     subtitle: Text(
-                      '${provider.countForMonth(m)} struk • ${rupiah(provider.totalForMonth(m).round())}',
+                      '${provider.countForMonth(m)} struk • ${rupiah(provider.totalForMonth(m).round(), symbol: currency)}',
                       style: TextStyle(fontSize: 12, color: AppColors.textMuted),
                     ),
                     trailing: !allTimeActive &&
@@ -164,6 +166,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
   @override
   Widget build(BuildContext context) {
     ThemeScope.watch(context);
+    final String currency = CurrencyScope.watch(context).symbol;
     final ReceiptProvider provider = context.watch<ReceiptProvider>();
     final bool allTime = _isAllTime(provider);
     final DateTime activeMonth = _effectiveMonth();
@@ -197,7 +200,7 @@ class _HomeDashboardState extends State<HomeDashboard> {
               ? 'Lainnya'
               : provider.categoryNameFor(receipt.transactions.first.categoryId),
           datetime: formatDateTime(receipt.transactionDate),
-          amount: '-${rupiah(receipt.totalAmount.round())}',
+          amount: '-${rupiah(receipt.totalAmount.round(), symbol: currency)}',
           onTap: () => Navigator.push(
             context,
             appRoute(
@@ -267,7 +270,10 @@ class _HomeDashboardState extends State<HomeDashboard> {
                     ),
                     const SizedBox(height: 14),
                     _CategoryCard(
-                      data: _categoryDataFromMap(displayCategories),
+                      data: _categoryDataFromMap(
+                        displayCategories,
+                        symbol: currency,
+                      ),
                       emptyMessage: allTime
                           ? 'Belum ada pengeluaran tersimpan.'
                           : 'Belum ada pengeluaran pada periode ini.',
@@ -293,7 +299,8 @@ class _HomeDashboardState extends State<HomeDashboard> {
 
 /// Turns a category totals map into rows for the breakdown card,
 /// largest first, keeping at most four.
-List<_CategoryData> _categoryDataFromMap(Map<String, double> source) {
+List<_CategoryData> _categoryDataFromMap(Map<String, double> source,
+    {required String symbol}) {
   final List<MapEntry<String, double>> entries = source.entries.toList()
     ..sort((MapEntry<String, double> a, MapEntry<String, double> b) =>
         b.value.compareTo(a.value));
@@ -309,7 +316,7 @@ List<_CategoryData> _categoryDataFromMap(Map<String, double> source) {
       _CategoryData(
         name: entries[i].key,
         percent: total == 0 ? 0 : (entries[i].value / total * 100).round(),
-        amount: rupiah(entries[i].value.round()),
+        amount: rupiah(entries[i].value.round(), symbol: symbol),
         color: colors[i % colors.length],
       ),
   ];
@@ -492,6 +499,7 @@ class _MonthlySpendCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final List<Color>? bannerGradient = AppColors.spendBannerGradient;
     return Container(
       height: 158,
@@ -541,7 +549,7 @@ class _MonthlySpendCard extends StatelessWidget {
                 ),
                 const Spacer(),
                 Text(
-                  rupiah(total.round()),
+                  rupiah(total.round(), symbol: currency),
                   style: TextStyle(
                     fontSize: 32,
                     fontWeight: FontWeight.w800,
@@ -647,6 +655,7 @@ class _StatsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     return Row(
       children: [
         Expanded(
@@ -669,7 +678,7 @@ class _StatsRow extends StatelessWidget {
           child: _StatCard(
             icon: Icons.show_chart,
             label: avgLabel,
-            value: rupiah(averageValue.round()),
+            value: rupiah(averageValue.round(), symbol: currency),
             subtitle: avgSubtitle,
             subtitleColor: AppColors.textMuted,
             subtitleWeight: FontWeight.w400,
@@ -797,6 +806,7 @@ class _CategoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    CurrencyScope.watch(context);
     return Container(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 6),
       decoration: BoxDecoration(

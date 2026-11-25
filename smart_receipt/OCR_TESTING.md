@@ -250,6 +250,33 @@ angka), `TETUR ... NEGERT` (L→T dan I→T, salah baca asli), dan `KOPI KPL API
 tanpa `65G` (ukuran hilang total dari OCR). Hanya yang pertama bisa diperbaiki
 di corrector.
 
+### Putaran ketiga, lanjutan — ukuran kemasan yang dipecah spasi
+
+Kasus `17 OML` ternyata bisa diperbaiki: OCR memecah `170ML` menjadi `17 OML`
+(angka nolnya menyatu ke token huruf sebagai `O`). `_joinSplitPackSizes`
+menyatukan kembali token `<angka> <satuan>` bila gabungannya adalah ukuran
+kemasan sah, dan huruf di depan token satuan dikembalikan menjadi digit
+(`OML` → `0ml` → digabung → `170ML`).
+
+Dua penjaga: `lembar` dan `sheet` adalah kata, bukan simbol, jadi `250 LEMBAR`
+tetap ber spasi; dan gabungan diverifikasi dulu sebagai ukuran kemasan, sehingga
+`TELUR 1 500` tidak pernah berubah menjadi `1500`.
+
+Efek terukur (dev set, pembanding adalah angka putaran ketiga di atas):
+
+| Metrik | Sebelum | Sesudah |
+|---|---|---|
+| Item name recall | 39/51 (76,5%) | **40/51 (78,4%)** |
+| Item count exact | 7/10 | 7/10 |
+| Total exact | 9/10 | 9/10 |
+| CER | 12,6% | **12,5%** |
+| WER | 20,0% | **18,7%** |
+
+Alfamart kini **10/10 nama dan CER 0,0%** — nol kesalahan karakter pada satu
+struk asli. Struk Indonesia: **29/30**. Dua nama yang tersisa (`TETUR ... NEGERT`
+dan `KOPI KPL API` tanpa `65G`) adalah salah baca ML Kit murni dan tidak bisa
+diperbaiki di corrector.
+
 ## Batas yang diketahui
 
 - **Domain CORD adalah restoran berbahasa Inggris.** Hanya **3** foto di

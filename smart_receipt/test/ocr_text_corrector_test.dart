@@ -303,6 +303,30 @@ void main() {
       expect(_fix('AQUA 600ML'), contains('600ML'));
     });
 
+    test('a pack size split by a space is rejoined', () {
+      // ML Kit read `170ML` as `17 OML`: the zero drifted into its own token and
+      // became a letter. Joining the tokens must happen before the line is split
+      // into name and numbers, otherwise `250 S` lands in the numbers column.
+      expect(_fix('SHAMPO CLEAR 17 OML  22.500'), contains('SHAMPO CLEAR 170ML'));
+      expect(_fix('TISSUE PASEO 250 S  22.500'), contains('TISSUE PASEO 250S'));
+      expect(_fix('AQUA 600 ML  5.000'), contains('AQUA 600ML'));
+      expect(_fix('SUSU UHT ULTRA 1 L  22.500'), contains('SUSU UHT ULTRA 1L'));
+      expect(_fix('SABUN 85 G'), contains('SABUN 85G'));
+      expect(_fix('BTR ABC AA 2 PCS'), contains('BTR ABC AA 2PCS'));
+    });
+
+    test('a word unit is not glued to its number', () {
+      // `lembar` and `sheet` are words, not symbols: `2 LEMBAR` reads better
+      // with the space, and gluing them would corrupt a correct line.
+      expect(_fix('TISU PASEO 250 LEMBAR'), contains('250 LEMBAR'));
+      expect(_fix('KERTAS 1 SHEET'), contains('1 SHEET'));
+    });
+
+    test('a split pack size must not swallow an amount', () {
+      // `TELUR 1 500` is a 1500 price next to TELUR, not a 1L pack size.
+      expect(_fix('TELUR 1 500'), isNot(contains('1500')));
+    });
+
     test('a subtotal split by OCR is rejoined', () {
       // `SUB TOTAL` came back as `Sub Tota l`.
       expect(_fix('Sub Tota l 60.454'), contains('SUB TOTAL'));

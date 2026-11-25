@@ -68,6 +68,12 @@ String _correctLine(String line) {
   //    position and help the parser find totals and payment labels.
   t = _fixKeywords(t);
 
+  // 1b. Rejoin a pack size that OCR split across tokens (`17 OML` for `170ML`,
+  //     `600 ML` for `600ML`). This must happen before the line is split into a
+  //     name and a numbers column: `S` and `G` on their own count as amounts,
+  //     so `250 S` would otherwise land in the numbers and lose its unit.
+  t = _joinSplitPackSizes(t);
+
   // 2. Split the line into a leading text part and a trailing numeric part.
   //    The split must happen AFTER keyword fixes so that `T0TAL` → `TOTAL`
   //    before we decide whether `TOTAL` is a name or a label.
@@ -357,6 +363,35 @@ String _repairUnitLetters(String name) {
 const Map<String, String> _unitLookalikes = <String, String>{
   'C': 'G', // `65C` for `65G`
 };
+
+/// Rejoins a pack size that OCR split across tokens: `17 OML` → `170ML`,
+/// `600 ML` → `600ML`, `2 PCS` → `2PCS`.
+///
+/// Two things make a join safe. The unit must be a compact symbol (`g`, `ml`,
+/// `pcs`, …) — `lembar` and `sheet` are words and keep their space. And any
+/// leading letter in the unit token is turned back into the digit it resembles
+/// (`OML` → `0ml`) before the whole token is re-checked as a pack size, so a
+/// join never invents a size that was not printed.
+///
+/// Only the letter that sits before the unit is converted: running the whole
+/// token through the amount corrector would turn `ML` into `M1`.
+String _joinSplitPackSizes(String line) {
+  return line.replaceAllMapped(_splitPackSize, (Match match) {
+    final String number = match.group(1)!;
+    final String? lookalike = match.group(2);
+    final String unit = match.group(3)!;
+    final String digits = lookalike == null ? '' : _lettersToDigits(lookalike);
+    final String joined = '$number$digits$unit';
+    return _isPackSize(joined) ? joined : match.group(0)!;
+  });
+}
+
+/// A number, an optional OCR-misread digit, and a compact unit — separated by
+/// spaces. Longer alternations come first so `ml` is not eaten by `m`-less `l`.
+final RegExp _splitPackSize = RegExp(
+  r'\b(\d{1,5})\s+([0OoIlSsBbZzGg])?((?:gr|kg|ml|pcs|lbr|g|l|s))\b',
+  caseSensitive: false,
+);
 
 /// Digits that are visually similar to letters and frequently appear in
 /// product names due to OCR misreads.

@@ -31,9 +31,9 @@ const List<CurrencyOption> kCurrencies = <CurrencyOption>[
 
 /// App-wide currency choice, shared by every screen that prints an amount.
 ///
-/// Mirrors [ThemeController]: a global ChangeNotifier whose value survives a
-/// restart through SharedPreferences. Persistence failures are swallowed so
-/// widget tests (which have no plugin) still work.
+/// Mirrors [themeController] in theme_controller.dart: a global ChangeNotifier
+/// whose value survives a restart through SharedPreferences. Persistence
+/// failures are swallowed so widget tests (which have no plugin) still work.
 class CurrencyController extends ChangeNotifier {
   CurrencyController();
 
@@ -86,7 +86,10 @@ class CurrencyController extends ChangeNotifier {
   }
 }
 
-/// Single shared controller, like [themeController].
+  /// Single shared controller, like [themeController]. Screens that show an
+  /// amount read the symbol through [CurrencyScope.watch]; a direct read of
+  /// [symbol] is acceptable only at call time, e.g. inside a dialog or a
+  /// sheet opened after the change, where freshness is guaranteed.
 final CurrencyController currencyController = CurrencyController();
 
 /// Exposes [currencyController] to the widget tree, so a screen showing an
@@ -102,7 +105,9 @@ class CurrencyScope extends InheritedNotifier<CurrencyController> {
   ///
   /// Falls back to the global controller when no scope is above this widget
   /// (widget tests push only the screen under test), so screens never crash
-  /// for lack of scope — the choice just stops being reactive there.
+  /// for lack of scope — the choice just stops being reactive there. A test
+  /// that asserts on a currency change must wrap its subject in a
+  /// [CurrencyScope], as test/currency_picker_test.dart does.
   static CurrencyController watch(BuildContext context) {
     final CurrencyController? controller =
         context.dependOnInheritedWidgetOfExactType<CurrencyScope>()?.notifier;

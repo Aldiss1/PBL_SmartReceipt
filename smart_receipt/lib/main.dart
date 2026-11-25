@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'ml/item_classifier.dart';
 import 'theme/app_colors.dart';
+import 'theme/currency_controller.dart';
 import 'providers/receipt_provider.dart';
 import 'screens/splash_screen.dart';
 import 'theme/theme_controller.dart';
@@ -10,6 +11,7 @@ import 'theme/theme_controller.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await themeController.load();
+  await currencyController.load();
   runApp(const SmartReceiptApp());
 }
 

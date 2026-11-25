@@ -12,7 +12,10 @@ export 'categories.dart'
         kCategoryNameForId;
 
 /// Formats an integer amount as Indonesian Rupiah, e.g. 1420000 -> "Rp1.420.000".
-String rupiah(int value) {
+///
+/// [symbol] follows the user's Settings choice; the default keeps the value
+/// `Rp` for every caller that does not care (tests, fixtures).
+String rupiah(int value, {String symbol = 'Rp'}) {
   final String digits = value.abs().toString();
   final StringBuffer buffer = StringBuffer();
   for (int i = 0; i < digits.length; i++) {
@@ -21,7 +24,7 @@ String rupiah(int value) {
     }
     buffer.write(digits[i]);
   }
-  return '${value < 0 ? '-' : ''}Rp$buffer';
+  return '${value < 0 ? '-' : ''}$symbol$buffer';
 }
 
 const List<String> _kMonths = <String>[

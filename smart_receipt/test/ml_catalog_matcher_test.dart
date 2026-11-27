@@ -244,8 +244,8 @@ void main() {
       matcher = CatalogMatcher.fromJson(payload);
     });
 
-    test('memuat seluruh 462 entri', () {
-      expect(matcher.size, 462);
+    test('memuat seluruh 470 entri', () {
+      expect(matcher.size, 470);
     });
 
     test('beras ramos cocok persis', () {

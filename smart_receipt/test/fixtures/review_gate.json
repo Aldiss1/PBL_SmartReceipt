@@ -4,8 +4,8 @@
  "n": 755,
  "threshold": 0.37,
  "coverage": 0.7192052980132451,
- "accepted_accuracy": 0.9410681399631676,
- "accuracy": 0.7920529801324503,
+ "accepted_accuracy": 0.9392265193370166,
+ "accuracy": 0.7907284768211921,
  "catalog_applied": true,
  "label_space": "9 kategori aplikasi (categoryId)",
  "sources": {
@@ -13,15 +13,15 @@
   "catalog": 17
  },
  "label_space_15": {
-  "accuracy": 0.7841059602649006,
-  "accepted_accuracy": 0.9318600368324125
+  "accuracy": 0.7827814569536424,
+  "accepted_accuracy": 0.9300184162062615
  },
  "shipped_artifact_in_sample": {
-  "accuracy": 0.9933774834437086,
+  "accuracy": 0.9920529801324504,
   "coverage": 0.9801324503311258,
-  "accepted_accuracy": 0.9986486486486487,
-  "accuracy_15": 0.990728476821192,
-  "accepted_accuracy_15": 0.995945945945946,
+  "accepted_accuracy": 0.9972972972972973,
+  "accuracy_15": 0.9894039735099338,
+  "accepted_accuracy_15": 0.9945945945945946,
   "note": "val ikut dilatih pada artefak produksi; angka ini mengukur hafalan, bukan generalisasi, dan tidak boleh dipakai sebagai gate"
  }
 }

@@ -1211,10 +1211,10 @@
   },
   {
    "raw": "MARJAN SIRUP",
-   "source": "model",
-   "topLabel": "Kesehatan",
-   "categoryId": 5,
-   "confidence": 0.5341583008974418,
+   "source": "catalog",
+   "topLabel": "Minuman",
+   "categoryId": 2,
+   "confidence": 1.0,
    "needsReview": false
   },
   {
@@ -1235,10 +1235,10 @@
   },
   {
    "raw": "MARJAN SIRUP M",
-   "source": "model",
-   "topLabel": "Kesehatan",
-   "categoryId": 5,
-   "confidence": 0.5341583008974418,
+   "source": "catalog",
+   "topLabel": "Minuman",
+   "categoryId": 2,
+   "confidence": 1.0,
    "needsReview": false
   },
   {

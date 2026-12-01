@@ -10,3 +10,6 @@ ML/.venv/
 ML/.cord_cache/
 ML/OCR Struk Belanja.v2i.coco/
 ML/OCR Struk Belanja.v2i.coco.zip
+
+# Scratch space for the local test loop (logs, pulled artifacts, render output).
+.devtest/

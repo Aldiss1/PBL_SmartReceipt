@@ -1,0 +1,60 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:smart_receipt/ml/tflite_classifier.dart';
+
+void main() {
+  group('TfliteClassifier with fake runner', () {
+    test('predict returns softmax distribution over classes', () async {
+      // Logits [0, 2, 0] -> softmax: index 1 menang dengan ~0.876.
+      final _StubRunner runner = _StubRunner(<double>[0, 2, 0]);
+      final TfliteClassifier classifier = TfliteClassifier(runner);
+
+      final Float32List probabilities = await classifier.predictDense(
+        Float32List.fromList(<double>[1, 0, 0]),
+      );
+
+      expect(probabilities.length, 3);
+      expect(probabilities[1], closeTo(0.787, 1e-2));
+      expect(probabilities.reduce((a, b) => a > b ? a : b), probabilities[1]);
+    });
+
+    test('close() disables further predictions', () async {
+      final _StubRunner runner = _StubRunner(<double>[0, 2, 0]);
+      final TfliteClassifier classifier = TfliteClassifier(runner);
+      classifier.close();
+      expect(
+        () => classifier.predictDense(Float32List.fromList(<double>[0, 0, 0])),
+        throwsStateError,
+      );
+    });
+  });
+}
+
+/// Runner palsu: mengembalikan softmax dari logits yang diterima.
+class _StubRunner implements TfliteRunner {
+  _StubRunner(this.logits);
+
+  final List<double> logits;
+  final List<Float32List> received = <Float32List>[];
+  bool closed = false;
+
+  @override
+  Future<Float32List> run(Float32List input) {
+    received.add(Float32List.fromList(input));
+    final double maxLogit = logits.reduce((double a, double b) => a > b ? a : b);
+    final List<double> exps = <double>[
+      for (final double l in logits) math.exp(l - maxLogit),
+    ];
+    final double denom = exps.fold(0.0, (double a, double b) => a + b);
+    return Future<Float32List>.value(
+      Float32List.fromList(<double>[for (final double e in exps) e / denom]),
+    );
+  }
+
+  @override
+  void close() {
+    closed = true;
+  }
+}

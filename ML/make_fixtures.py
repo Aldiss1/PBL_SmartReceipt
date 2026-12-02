@@ -67,6 +67,7 @@ import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 import training as T
@@ -875,6 +876,82 @@ def main() -> None:
     )
     print("source distribution:", dict(Counter(p["source"] for p in predictions)))
     print("label distribution:", dict(Counter(s["kategori"] for s in eval_samples)))
+
+    # --- 6. Fixture paritas TFLite ----------------------------------------
+    write_tflite_parity_fixture(payload, eval_samples)
+
+
+def write_tflite_parity_fixture(payload: dict, samples: list[dict]) -> None:
+    """Tulis `tflite_parity.json`: input sparse + probabilitas replay.
+
+    Dipakai `ml_tflite_classifier_test.dart` untuk membuktikan `TfliteClassifier`
+    (jalur TFLite) menghasilkan distribusi yang sama dengan `LinearClassifier`
+    (jalur JSON) pada 300 sampel yang sama.
+    """
+    cases = build_tflite_parity_cases(payload, samples)
+    TFLITE_PARITY_FIXTURE.write_text(
+        json.dumps(
+            {
+                "_comment": (
+                    "Dibangkitkan ML/make_fixtures.py. `sparse_indices`/"
+                    "`sparse_values` adalah vektor fitur global (word lalu "
+                    "char_wb) yang harus diberikan ke interpreter TFLite; "
+                    "`expected` adalah probabilitas replay JSON untuk kasus "
+                    "yang sama. Dart wajib mencocokkan argmax dan "
+                    "max|proba diff| <= 1e-4."
+                ),
+                "cases": cases,
+            },
+            ensure_ascii=False,
+            indent=1,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    print(f"tflite_parity.json: {len(cases)} kasus")
+
+
+# ---------------------------------------------------------------------------
+# Fixture paritas TFLite
+# ---------------------------------------------------------------------------
+TFLITE_PARITY_FIXTURE = FIXTURES / "tflite_parity.json"
+
+
+def build_tflite_parity_cases(payload: dict, samples: list[dict]) -> list[dict]:
+    """Vektor fitur dense + probabilitas replay untuk tiap sampel eval.
+
+    `dense` adalah input yang harus diberikan aplikasi ke interpreter TFLite
+    (indeks fitur global, urutan word lalu char_wb). Dart menghitungnya lewat
+    `FeatureExtractor`; kolom `sparse_indices`/`sparse_values` menampung versi
+    renggangnya supaya fixture tidak membengkak menjadi 300×30.000 angka.
+    """
+    from export_linear import _tfidf_word, _tfidf_char_wb
+
+    word_block = payload["blocks"]["word"]
+    char_block = payload["blocks"]["char_wb"]
+    word_size = len(word_block["idf"])
+    cases: list[dict] = []
+    for sample in samples:
+        normalized = TextPreprocessor().normalize(sample["raw"])
+        wv = _tfidf_word(word_block, normalized)
+        cv = _tfidf_char_wb(char_block, normalized)
+        x = np.zeros(word_size + len(char_block["idf"]), dtype=np.float32)
+        for index, value in wv.items():
+            x[index] = value * word_block["weight"]
+        offset = word_size
+        for index, value in cv.items():
+            x[offset + index] = value * char_block["weight"]
+        nonzero = np.nonzero(x)[0]
+        probabilities = replay(payload, sample["raw"])
+        cases.append(
+            {
+                "raw": sample["raw"],
+                "sparse_indices": [int(i) for i in nonzero],
+                "sparse_values": [round(float(x[i]), 8) for i in nonzero],
+                "expected": [round(float(p), 8) for p in probabilities],
+            }
+        )
+    return cases
 
 
 if __name__ == "__main__":

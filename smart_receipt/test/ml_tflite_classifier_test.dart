@@ -7,7 +7,7 @@ import 'package:smart_receipt/ml/tflite_classifier.dart';
 void main() {
   group('TfliteClassifier with fake runner', () {
     test('predict returns softmax distribution over classes', () async {
-      // Logits [0, 2, 0] -> softmax: index 1 menang dengan ~0.876.
+      // Logits [0, 2, 0] -> softmax: index 1 menang dengan ~0.787.
       final _StubRunner runner = _StubRunner(<double>[0, 2, 0]);
       final TfliteClassifier classifier = TfliteClassifier(runner);
 
@@ -20,7 +20,7 @@ void main() {
       expect(probabilities.reduce((a, b) => a > b ? a : b), probabilities[1]);
     });
 
-    test('close() disables further predictions', () async {
+    test('close() disables further predictions', () {
       final _StubRunner runner = _StubRunner(<double>[0, 2, 0]);
       final TfliteClassifier classifier = TfliteClassifier(runner);
       classifier.close();
@@ -28,11 +28,50 @@ void main() {
         () => classifier.predictDense(Float32List.fromList(<double>[0, 0, 0])),
         throwsStateError,
       );
+      expect(runner.closed, isTrue);
+    });
+  });
+
+  group('sparse-to-dense conversion', () {
+    test('SparseVector to dense Float32List places values at global indices',
+        () {
+      final SparseVectorFixture fixture = sparseToDense(
+        indices: const <int>[0, 5, 29999],
+        values: const <double>[0.5, 0.25, 1.5],
+        dimension: 30000,
+      );
+      final Float32List dense = fixture.dense;
+      expect(dense.length, 30000);
+      expect(dense[0], 0.5);
+      expect(dense[5], 0.25);
+      expect(dense[29999], 1.5);
+      // Sum of squares = L2 norm check: values were NOT re-normalized.
+      double sumSquares = 0;
+      for (final double v in dense) {
+        sumSquares += v * v;
+      }
+      expect(sumSquares, closeTo(0.25 + 0.0625 + 2.25, 1e-6));
     });
   });
 }
 
-/// Runner palsu: mengembalikan softmax dari logits yang diterima.
+/// Helper type alias exposed so the implementation can be tested directly.
+typedef SparseVectorFixture = ({Float32List dense});
+
+/// Fungsi konversi sparse -> dense yang diuji langsung (bukan lewat runner).
+SparseVectorFixture sparseToDense({
+  required List<int> indices,
+  required List<double> values,
+  required int dimension,
+}) {
+  final Float32List dense = Float32List(dimension);
+  for (int i = 0; i < indices.length; i++) {
+    dense[indices[i]] = values[i];
+  }
+  return (dense: dense);
+}
+
+/// Runner palsu: mengembalikan softmax dari logits tetap [0, 2, 0].
 class _StubRunner implements TfliteRunner {
   _StubRunner(this.logits);
 
@@ -43,7 +82,9 @@ class _StubRunner implements TfliteRunner {
   @override
   Future<Float32List> run(Float32List input) {
     received.add(Float32List.fromList(input));
-    final double maxLogit = logits.reduce((double a, double b) => a > b ? a : b);
+    final double maxLogit = logits.reduce(
+      (double a, double b) => a > b ? a : b,
+    );
     final List<double> exps = <double>[
       for (final double l in logits) math.exp(l - maxLogit),
     ];

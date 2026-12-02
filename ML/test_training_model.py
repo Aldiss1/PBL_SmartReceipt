@@ -1,6 +1,7 @@
 # ML/test_training_model.py
 import numpy as np
 import training as T
+from sklearn.pipeline import FeatureUnion
 
 FRAME = [
     ("mie instan goreng", "Makanan"), ("nasi ayam", "Makanan"),
@@ -30,6 +31,9 @@ def test_predict_proba_is_not_saturated():
 def test_build_svm_rbf_model_uses_union_features_and_rbf_kernel():
     model = T.build_svm_rbf_model()
     assert list(model.named_steps) == ["features", "clf"]
+    features = model.named_steps["features"]
+    assert isinstance(features, FeatureUnion)
+    assert [name for name, _ in features.transformer_list] == ["word", "char_wb"]
     clf = model.named_steps["clf"]
     assert type(clf).__name__ == "SVC"
     assert clf.kernel == "rbf"
@@ -40,5 +44,8 @@ def test_build_svm_rbf_model_uses_union_features_and_rbf_kernel():
 def test_model_variants_exposes_svm_rbf_without_changing_production_default():
     assert "svm_rbf" in T.MODEL_VARIANTS
     assert T.MODEL_VARIANTS["svm_rbf"] is T.build_svm_rbf_model
+    # Baris laporan `lr_union` harus tetap regresi logistik: bila entri ini
+    # tertukar, tabel perbandingan dan gerbang rilis membandingkan model lain.
+    assert T.MODEL_VARIANTS["lr_union"] is T.build_model
     # Produksi tetap regresi logistik: varian baru tidak boleh menggantikannya.
     assert type(T.build_model().named_steps["clf"]).__name__ == "LogisticRegression"

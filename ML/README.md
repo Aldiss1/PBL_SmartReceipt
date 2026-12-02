@@ -193,7 +193,8 @@ hanya untuk mengakali posterior NB yang saturasi mendekati 1.000.
 
 ## 5. Hasil Evaluasi
 
-Ada dua model yang mudah tertukar, dan perbedaannya penting:
+Ada dua model yang mudah tertukar, dan perbedaannya penting (tabel juga
+memuat kolom ketiga, SVM RBF, yang **tidak** dikirim ke aplikasi):
 
 * **Resep eval** — dilatih pada `train` saja dengan seed 1, inilah yang
   dilaporkan `compare_models.py` dan `hasil_perbandingan_model.csv`.

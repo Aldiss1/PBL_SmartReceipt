@@ -304,10 +304,12 @@ def build_svm_rbf_model(
 ) -> Pipeline:
     """SVM RBF di atas fitur union — pembanding dari notebook Rijal.
 
-    Hyperparameter disalin dari `uts/rijal_svm_rbf.ipynb` (C=10, gamma=scale),
-    sehingga tabel perbandingan mengukur angka yang sama dengan notebook.
-    Fitur tetap `features.build_features()` agar satu-satunya yang berbeda
-    antar varian adalah pengklasifikasinya.
+    Hyperparameter (C=10, gamma="scale") adalah konfigurasi *baseline* sel
+    kedua `uts/rijal_svm_rbf.ipynb` (notebook itu ada di branch `main`, tidak
+    ikut di branch ini). Notebook Rijal sendiri akhirnya memakai hasil grid
+    `C=100, gamma=0.5` di atas `char_wb` saja, jadi angka di sini **bukan**
+    reproduksi angka notebook: fitur dipatok ke `features.build_features()`
+    agar satu-satunya yang berbeda antar varian adalah pengklasifikasinya.
 
     Varian ini **tidak pernah diekspor**: SVM tidak punya bentuk koefisien
     linier yang bisa dijalankan mesin Dart. Hanya `lr_union` yang dikirim ke
@@ -319,6 +321,7 @@ def build_svm_rbf_model(
             ("clf", SVC(kernel="rbf", C=C, gamma=gamma, cache_size=2000)),
         ]
     )
+
 
 #: Varian untuk tabel perbandingan di `compare_models.py`. Bukan artefak
 #: produksi: hanya `lr_union` (alias `build_model`) yang diekspor.

@@ -17,6 +17,8 @@ Teks Item Hasil OCR -> Preprocessing (flutter_id_v1) -> TF-IDF char n-gram -> Mu
 | Aturan preprocessing (satu-satunya) | `preprocessing.py` ≡ `smart_receipt/lib/services/text_normalizer.dart` |
 | Resep pelatihan (satu-satunya) | `training.py` |
 | CLI pembangkit artefak | `train_real_model.py` |
+| Pemuat model seragam (joblib **atau** JSON) | `model_loader.py` |
+| Konversi `.joblib` → JSON aplikasi | `export_from_joblib.py` |
 | Pembangkit fixture uji | `make_fixtures.py` |
 | Pengambil struk asli (CORD v2) | `import_cord.py` → `real_struk_train.csv`, `real_struk_indonesia.csv` |
 | Model produksi | `model_kategori_produk.json` → disalin ke `smart_receipt/assets/` |
@@ -367,3 +369,57 @@ perlu 30-50 struk fisik sendiri (minimarket, SPBU, apotek) sesuai §8 poin 1.
 
 Split `train` CORD (800 struk) belum dipakai; `import_cord.py --train-splits train`
 sudah mendukungnya bila diinginkan, tetapi unduhannya ~1,8 GB.
+
+---
+
+## 10. Memuat model dari `.joblib` (dan menjalankannya di Flutter)
+
+Ada dua artefak dengan isi yang sama:
+
+| Berkas | Format | Dibaca oleh |
+|---|---|---|
+| `model_kategori_produk.joblib` | pipeline scikit-learn (pickle) | Python (`model_loader.py`, `evaluate_noise.py`) |
+| `model_kategori_produk.json` | vocabulary + IDF + bobot NB | `TfidfNaiveBayesEngine` (Dart, on-device) |
+
+`model_loader.load_model` menerima keduanya dan mengembalikan antarmuka yang
+sama (`predict`, `predict_log_proba`, `margins`, `predict_with_review`), jadi
+skrip evaluasi tidak perlu tahu asal artefaknya:
+
+```python
+from model_loader import load_model
+
+model = load_model("model_kategori_produk.joblib")
+model.predict(["INDOMIE GRG 85G", "AQUA BTL 600ML"])
+```
+
+### Kenapa Flutter tidak membaca `.joblib` langsung
+
+`joblib` menyimpan objek Python sebagai pickle. Dart tidak punya parser pickle,
+dan menulisnya sendiri rapuh karena formatnya bergantung pada versi
+scikit-learn. Jembatannya adalah **satu kali konversi** di sisi Python:
+
+```bash
+.venv/bin/python export_from_joblib.py \
+  --model model_kategori_produk.joblib \
+  --output model_kategori_produk.json \
+  --verify ../smart_receipt/assets/eval_dataset_dummy.json
+```
+
+Skrip itu memakai `training.export_model` (implementasi ekspor yang sama dengan
+`train_real_model.py`), menulis kunci `source_format: "joblib"`, lalu memverifikasi
+bahwa JSON hasil konversi memprediksi sama dengan joblib sumbernya. Pada
+artefak saat ini hasilnya **300/300 prediksi identik** dengan joblib maupun
+dengan JSON yang sudah dikirim ke aplikasi.
+
+Kunci `source_format` hanya informatif. Mesin Dart mengeksposnya lewat
+`TfidfNaiveBayesEngine.sourceFormat` dan tidak mengubah perhitungan apa pun;
+`test/model_provenance_test.dart` menjaga sifat itu.
+
+### Kompatibilitas versi
+
+Joblib bergantung pada versi scikit-learn yang melatihnya. Artefak saat ini
+dilatih dengan scikit-learn 1.9.1; memuatnya dengan versi lain memunculkan
+`InconsistentVersionWarning` dan berpotensi mengubah hasil. `requirements.txt`
+karena itu sebaiknya dipin saat artefak dibekukan. Uji
+`test_model_loader.py` membandingkan prediksi joblib dengan JSON, sehingga
+pergeseran akibat versi akan terlihat sebagai penurunan kecocokan.

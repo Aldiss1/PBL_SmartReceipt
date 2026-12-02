@@ -413,8 +413,18 @@ def to_app_categories(labels) -> list[str]:
 # ---------------------------------------------------------------------------
 # Export
 # ---------------------------------------------------------------------------
-def export_model(model: Pipeline, path: Path, review_margin: float) -> dict:
-    """Tulis model ke JSON yang bisa dijalankan `TfidfNaiveBayesEngine`."""
+def export_model(
+    model: Pipeline,
+    path: Path,
+    review_margin: float,
+    source_format: str | None = None,
+) -> dict:
+    """Tulis model ke JSON yang bisa dijalankan `TfidfNaiveBayesEngine`.
+
+    [source_format] mencatat asal artefak ("joblib" bila dikonversi lewat
+    `model_loader.export_app_json`). Kunci ini murni informatif: mesin Dart
+    memakainya untuk menampilkan provenance, bukan untuk mengubah perhitungan.
+    """
     tfidf = model.named_steps["tfidf"]
     nb = model.named_steps["nb"]
     payload = {
@@ -437,6 +447,8 @@ def export_model(model: Pipeline, path: Path, review_margin: float) -> dict:
         "review_margin": round(float(review_margin), 2),
         "fallback_label": "Perlu Review",
     }
+    if source_format is not None:
+        payload["source_format"] = str(source_format)
     Path(path).write_text(
         json.dumps(payload, separators=(",", ":")), encoding="utf-8"
     )

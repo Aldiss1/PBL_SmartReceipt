@@ -1437,7 +1437,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
   /// di bawah ambang review tetap dipakai (chip `Lainnya` atau tebakan lama
   /// bukan pilihan pengguna) sambil menampilkan "Kategori perlu dicek", supaya
   /// chip tidak pernah bertentangan dengan nama yang sedang diketik.
-  void _applySuggestion() {
+  Future<void> _applySuggestion() async {
     if (!mounted) {
       return;
     }
@@ -1447,7 +1447,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
     }
 
     final SuggestedCategory? suggestion =
-        suggestCategory(classifier, _name.text);
+        await suggestCategory(classifier, _name.text);
     setState(() {
       if (suggestion == null) {
         _checkHint = false;

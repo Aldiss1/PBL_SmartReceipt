@@ -40,7 +40,7 @@ class _CountingClassifier extends ItemClassifier {
   int classifyCalls = 0;
 
   @override
-  ItemPrediction classify(String rawText) {
+  Future<ItemPrediction> classify(String rawText) async {
     classifyCalls++;
     return super.classify(rawText);
   }
@@ -160,7 +160,7 @@ void main() {
   group('suggestCategory', () {
     test('nama item yang yakin menyarankan kategori', () async {
       final ItemClassifier c = await _classifier();
-      final SuggestedCategory? s = suggestCategory(c, 'mie instan goreng');
+      final SuggestedCategory? s = await suggestCategory(c, 'mie instan goreng');
 
       expect(s, isNotNull);
       expect(s!.label, 'Makanan');
@@ -170,14 +170,18 @@ void main() {
 
     test('teks kosong tidak menyarankan apa pun', () async {
       final ItemClassifier c = await _classifier();
-      expect(suggestCategory(c, '***'), isNull);
-      expect(suggestCategory(c, ''), isNull);
-      expect(suggestCategory(c, '   '), isNull);
+      expect(await suggestCategory(c, '***'), isNull);
+      expect(await suggestCategory(c, ''), isNull);
+      expect(await suggestCategory(c, '   '), isNull);
+    });
+
+    test('classifier yang belum siap tidak menyarankan apa pun', () async {
+      expect(await suggestCategory(ItemClassifier(), 'mie instan goreng'), isNull);
     });
 
     test('prediksi ragu menyarankan kategori tetapi meminta dicek', () async {
       final ItemClassifier c = await _classifier();
-      final SuggestedCategory? s = suggestCategory(c, 'xyzzy');
+      final SuggestedCategory? s = await suggestCategory(c, 'xyzzy');
 
       expect(s, isNotNull);
       expect(s!.label, 'Makanan');
@@ -189,7 +193,7 @@ void main() {
       // Model memberi label 'Pakaian & Fashion'; itu bukan salah satu dari 9
       // nama kategori aplikasi. categoryId 8-lah yang harus dipakai UI.
       final ItemClassifier c = await _classifier();
-      final SuggestedCategory? s = suggestCategory(c, 'Kemeja Batik Pria');
+      final SuggestedCategory? s = await suggestCategory(c, 'Kemeja Batik Pria');
 
       expect(s, isNotNull);
       expect(s!.label, 'Pakaian & Fashion');
@@ -197,8 +201,8 @@ void main() {
       expect(s.showCheckHint, isFalse);
     });
 
-    test('classifier yang belum siap tidak menyarankan apa pun', () {
-      expect(suggestCategory(ItemClassifier(), 'mie instan goreng'), isNull);
+    test('classifier yang belum siap tidak menyarankan apa pun', () async {
+      expect(await suggestCategory(ItemClassifier(), 'mie instan goreng'), isNull);
     });
   });
 

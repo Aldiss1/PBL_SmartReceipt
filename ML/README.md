@@ -200,16 +200,16 @@ Ada dua model yang mudah tertukar, dan perbedaannya penting:
 * **Artefak kiriman** — dilatih pada `train + val` dengan seed 3 (akurasi
   produksi lebih tinggi) dan diukur pada 182 baris CORD held-out yang sama.
 
-| Pengukuran | Baseline NB | LR (resep eval, seed 1) | LR (artefak kiriman) |
-|---|---:|---:|---:|
-| Akurasi sintetis 15 kelas | 0.721 | 0.7490 | — |
-| Akurasi sintetis 9 kelas | 0.771 | 0.7785 | — |
-| Akurasi CORD 9 kelas (n=182) | 0.7143 | 0.8407 | **0.8022** (model telanjang) / 0.7967 (dengan katalog) |
-| Macro-F1-9 CORD (9 kelas) | 0.3238¹ | 0.3862 | 0.3931 / 0.3837 |
-| Macro-F1-9 CORD (5 kelas yang ada) | 0.518 | — | 0.7076 / 0.6907 |
-| Cakupan review CORD @ ambang | 0.698 (margin 4.0) | — | 0.7363 |
-| Akurasi item diterima CORD @ ambang | 0.843 (margin 4.0) | — | 0.9179 / 0.9104 |
-| Gate review validasi (n=755) | — | — | cakupan 0.7192, diterima 0.9411 (9 kategori) / 0.9319 (15 label) |
+| Pengukuran | Baseline NB | LR (resep eval, seed 1) | SVM RBF (resep eval, seed 1) | LR (artefak kiriman) |
+|---|---:|---:|---:|---:|
+| Akurasi sintetis 15 kelas | 0.721 | 0.7490 | 0.7951 | — |
+| Akurasi sintetis 9 kelas | 0.771 | 0.7785 | 0.8195 | — |
+| Akurasi CORD 9 kelas (n=182) | 0.7143 | 0.8407 | 0.8022 | **0.8022** (model telanjang) / 0.7967 (dengan katalog) |
+| Macro-F1-9 CORD (9 kelas) | 0.3238¹ | 0.3862 | 0.3078 | 0.3931 / 0.3837 |
+| Macro-F1-9 CORD (5 kelas yang ada) | 0.518 | — | — | 0.7076 / 0.6907 |
+| Cakupan review CORD @ ambang | 0.698 (margin 4.0) | — | — | 0.7363 |
+| Akurasi item diterima CORD @ ambang | 0.843 (margin 4.0) | — | — | 0.9179 / 0.9104 |
+| Gate review validasi (n=755) | — | — | — | cakupan 0.7192, diterima 0.9411 (9 kategori) / 0.9319 (15 label) |
 
 ¹ Angka 0.3238 milik `nb_char` di `hasil_perbandingan_model.csv` memakai
 definisi *observed classes* (8 kelas). Pada definisi 9 kelas penuh nilainya
@@ -218,6 +218,14 @@ definisi *observed classes* (8 kelas). Pada definisi 9 kelas penuh nilainya
 Pada baris "artefak kiriman", format `model telanjang / dengan katalog`
 menunjukkan jalur `replay` tanpa lapisan katalog versus jalur orkestrator
 aplikasi (normalisasi → katalog → model → fallback).
+
+**SVM RBF hanya pembanding, bukan model kiriman.** Pada resep eval yang sama,
+`svm_rbf` mengungguli `lr_union` di data sintetis (akurasi 15 kelas 0.795 vs
+0.749) tetapi **kalah** di 182 baris CORD held-out (0.802 vs 0.841) dan
+macro-F1-9-nya jatuh (0.308 vs 0.386). Artefak produksi tetap LR union karena
+(1) lebih akurat pada struk nyata, (2) berukuran ~5 MB vs ~9 MB sparse support
+vectors, dan (3) inferensinya dot-product, bukan kernel ke 16.678 support
+vector per item. Jangan mengutip angka sintetis SVM sebagai akurasi produk.
 
 ### 0.841 vs 0.8022 — jangan tertukar
 
@@ -375,7 +383,9 @@ perbandingan antar model adil: satu-satunya yang berbeda adalah algoritmanya.
 > Angka ini berasal dari `uts/hasil_perbandingan.csv` (protokol sebelum dedup
 > verbatim) dan notebook-nya masih memakai model NB lama. Setelah dedup,
 > selisihnya < 1 poin persentase dan urutan model tidak berubah. Perlakukan
-> bagian ini sebagai catatan sejarah, bukan hasil pipeline sekarang.
+> bagian ini sebagai catatan sejarah, bukan hasil pipeline sekarang. SVM RBF
+> sudah masuk pipeline resmi sebagai varian `svm_rbf`; angkanya ada di §5
+> (0.802 pada CORD), bukan angka 0.747 di tabel ini.
 
 ---
 

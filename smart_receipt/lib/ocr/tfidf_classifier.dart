@@ -112,10 +112,20 @@ class TfidfNaiveBayesEngine {
   int _maxN = 4;
   String _fallbackLabel = 'Perlu Review';
   bool _usesApplicationPreprocessing = false;
+  String? _sourceFormat;
 
   /// True only for models trained with [IndonesianTextPreprocessor]-compatible
   /// rules. Older exports have no marker and must receive raw OCR text.
   bool get usesApplicationPreprocessing => _usesApplicationPreprocessing;
+
+  /// Where the exported weights came from.
+  ///
+  /// `"joblib"` means the JSON was produced by `ML/export_from_joblib.py` from a
+  /// scikit-learn pipeline; `"json"` means it was re-written from another
+  /// export; `null` means the artifact predates the marker. Purely
+  /// informational — the weights are identical either way, and Dart still
+  /// cannot read a pickle file itself.
+  String? get sourceFormat => _sourceFormat;
 
   /// Fallback app category id ("Lainnya"), aligned with the last entry of
   /// `kCategories`.
@@ -242,6 +252,11 @@ class TfidfNaiveBayesEngine {
       _fallbackLabel = fallback;
     }
     _usesApplicationPreprocessing = json['preprocessing'] == 'flutter_id_v1';
+
+    final Object? sourceFormat = json['source_format'];
+    _sourceFormat = sourceFormat is String && sourceFormat.isNotEmpty
+        ? sourceFormat
+        : null;
 
     _validate();
   }

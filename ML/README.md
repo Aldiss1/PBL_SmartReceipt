@@ -308,6 +308,21 @@ TF-IDF, menggabungkannya dengan bobot, lalu softmax. Fungsi ini juga oracle
 paritas Python↔Dart.
 
 `smart_receipt/lib/ml/item_classifier.dart` (`ItemClassifier`) memuat aset
+
+### Jalur TFLite (konversi 2026-12-03)
+
+Bobot yang sama dikonversi ke `.tflite` oleh `ML/export_tflite.py`:
+
+* `smart_receipt/assets/model_kategori_linear.tflite` — **1.801.380 byte**,
+  graf `Dense(15, softmax)` dari `coef`/`intercept` JSON.
+* Paritas Python-side: `softmax(intercept)` TFLite vs replay JSON,
+  max diff **2,98e-08**.
+* Paritas 300 sampel eval: max probabilitas diff **1,82e-07**,
+  0 ketidaksesuaian argmax (`test/fixtures/tflite_parity.json`).
+
+SVM RBF **tidak** dikonversi: dense-nya 17.784 × 30.000 float32 ≈ 2,0 GB, dan
+TFLite builtins tidak punya operator RBF kernel + voting one-vs-one. SVM tetap
+varian laporan di `hasil_perbandingan_model.csv`, bukan aset aplikasi.
 sekali saat startup lalu menjalankan urutan yang sama: normalisasi → katalog →
 model → fallback. Latensi terukur **0.079 ms/item**, tanpa jaringan.
 

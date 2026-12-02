@@ -106,7 +106,7 @@ void main() {
     for (final dynamic entry in _cases) {
       final Map<String, dynamic> expected = entry as Map<String, dynamic>;
       final String raw = expected['raw'] as String;
-      final ItemPrediction actual = classifier.classify(raw);
+      final ItemPrediction actual = await classifier.classify(raw);
 
       final double expectedConfidence =
           (expected['confidence'] as num).toDouble();

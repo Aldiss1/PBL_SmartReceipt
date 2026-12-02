@@ -22,12 +22,12 @@ import 'review_transaction.dart';
 /// [ItemClassifier.classify] tidak pernah melempar — termasuk saat model belum
 /// selesai dimuat, di mana hasilnya prediksi fallback yang menandai
 /// `needsReview` — jadi daftar kembali selalu sepanjang [items].
-List<ItemPrediction> classifyItems(
+Future<List<ItemPrediction>> classifyItems(
   ItemClassifier classifier,
   List<ParsedItem> items,
-) =>
+) async =>
     <ItemPrediction>[
-      for (final ParsedItem item in items) classifier.classify(item.name),
+      for (final ParsedItem item in items) await classifier.classify(item.name),
     ];
 
 /// Screen 5 - Category Classification.
@@ -55,8 +55,8 @@ class _CategoryClassificationScreenState
     extends State<CategoryClassificationScreen> {
   late final ItemClassifier _classifier;
   late final List<ParsedItem> _items;
-  late final List<ItemPrediction> _predictions;
-  late final int _reviewCount;
+  List<ItemPrediction> _predictions = const <ItemPrediction>[];
+  int _reviewCount = 0;
 
   @override
   void initState() {
@@ -67,9 +67,22 @@ class _CategoryClassificationScreenState
     // menyediakannya) tidak boleh melempar; classifier kosong menghasilkan
     // prediksi fallback, sama seperti model yang belum siap.
     _classifier = _resolveClassifier();
-    _predictions = classifyItems(_classifier, _items);
-    _reviewCount =
-        _predictions.where((ItemPrediction p) => p.needsReview).length;
+    _loadPredictions();
+  }
+
+  /// Menghitung prediksi secara async (TFLite); hasilnya diterapkan setelah
+  /// frame pertama agar state awal tetap valid bila klasifikasi lambat.
+  Future<void> _loadPredictions() async {
+    final List<ItemPrediction> predictions =
+        await classifyItems(_classifier, _items);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _predictions = predictions;
+      _reviewCount =
+          predictions.where((ItemPrediction p) => p.needsReview).length;
+    });
   }
 
   ItemClassifier _resolveClassifier() {

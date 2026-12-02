@@ -68,7 +68,7 @@ void main() {
       'sabun lifebuoy',
       'BERAS RAMOS 5KG',
     ]);
-    final List<ItemPrediction> got = classifyItems(c, items);
+    final List<ItemPrediction> got = await classifyItems(c, items);
     expect(got.length, items.length);
     expect(got[0].topLabel, 'Makanan');
     expect(got[2].source, ItemPredictionSource.catalog);
@@ -77,8 +77,10 @@ void main() {
 
   test('classifier belum siap: tetap satu prediksi per item, fallback', () async {
     final ItemClassifier notReady = ItemClassifier();
-    final List<ItemPrediction> got =
-        classifyItems(notReady, _items(<String>['mie instan goreng', 'aqua']));
+    final List<ItemPrediction> got = await classifyItems(
+      notReady,
+      _items(<String>['mie instan goreng', 'aqua']),
+    );
     expect(got.length, 2);
     for (final ItemPrediction p in got) {
       expect(p.source, ItemPredictionSource.fallback);
@@ -88,7 +90,7 @@ void main() {
 
   test('daftar item kosong menghasilkan daftar prediksi kosong', () async {
     final ItemClassifier c = await _loaded();
-    expect(classifyItems(c, const <ParsedItem>[]), isEmpty);
+    expect(await classifyItems(c, const <ParsedItem>[]), isEmpty);
   });
 
   testWidgets('classifier belum siap: layar menampilkan item, kategori Lainnya',

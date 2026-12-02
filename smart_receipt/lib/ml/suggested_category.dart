@@ -31,7 +31,10 @@ class SuggestedCategory {
 /// kosong/spasi saja, hasil normalisasi kosong (fallback), atau confidence 0.
 /// Memanggil [ItemClassifier.classify] tidak pernah melempar, jadi fungsi ini
 /// juga tidak.
-SuggestedCategory? suggestCategory(ItemClassifier classifier, String rawName) {
+Future<SuggestedCategory?> suggestCategory(
+  ItemClassifier classifier,
+  String rawName,
+) async {
   // Menghindari normalisasi untuk input yang jelas tidak akan menghasilkan
   // apa pun; `classify` sendiri akan jatuh ke fallback untuk ini.
   if (rawName.trim().isEmpty) {
@@ -41,7 +44,7 @@ SuggestedCategory? suggestCategory(ItemClassifier classifier, String rawName) {
     return null;
   }
 
-  final ItemPrediction prediction = classifier.classify(rawName);
+  final ItemPrediction prediction = await classifier.classify(rawName);
   if (prediction.source == ItemPredictionSource.fallback) {
     return null;
   }

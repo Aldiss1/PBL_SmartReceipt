@@ -86,7 +86,7 @@ void main() {
     final ItemClassifier classifier = await _loaded();
     final List<String> wrong = <String>[];
     for (final _Case c in _cases) {
-      final ItemPrediction p = classifier.classify(c.raw);
+      final ItemPrediction p = await classifier.classify(c.raw);
       final String got = kCategoryNameForId(p.categoryId);
       if (got != c.category) {
         wrong.add(
@@ -101,14 +101,14 @@ void main() {
   test('susu biasa tidak lagi jatuh ke Bayi & Anak', () async {
     final ItemClassifier classifier = await _loaded();
     for (final String raw in <String>['SUSU', 'SUSU ULTRA', 'SUSU CAIR']) {
-      final ItemPrediction p = classifier.classify(raw);
+      final ItemPrediction p = await classifier.classify(raw);
       expect(p.topLabel, 'Minuman', reason: raw);
       expect(p.categoryId, 2, reason: raw);
     }
     // Formula bayi tetap Bayi & Anak (tidak ada kategori aplikasi khusus,
     // jadi id 9 adalah jawaban yang benar untuk taksonomi ini).
-    expect(classifier.classify('SUSU SGM').categoryId, kFallbackCategoryId);
-    expect(classifier.classify('SUSU BAYI').categoryId, kFallbackCategoryId);
+    expect((await classifier.classify('SUSU SGM')).categoryId, kFallbackCategoryId);
+    expect((await classifier.classify('SUSU BAYI')).categoryId, kFallbackCategoryId);
   });
 
   test('tidak ada entri katalog yang berupa satuan atau stopword', () async {

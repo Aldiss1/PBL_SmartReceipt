@@ -45,7 +45,7 @@ void main() {
   group('katalog', () {
     test('produk katalog dikenali lebih dulu daripada model', () async {
       final ItemClassifier c = await _loaded();
-      final ItemPrediction p = c.classify('BERAS RAMOS 5KG');
+      final ItemPrediction p = await c.classify('BERAS RAMOS 5KG');
 
       // 'BERAS RAMOS 5KG' -> 'beras ramos', entri katalog persis.
       expect(p.source, ItemPredictionSource.catalog);
@@ -57,7 +57,7 @@ void main() {
 
     test('produk katalog minuman memakai id katalog', () async {
       final ItemClassifier c = await _loaded();
-      final ItemPrediction p = c.classify('TEH KOTAK');
+      final ItemPrediction p = await c.classify('TEH KOTAK');
 
       // 'TEH KOTAK' -> 'teh kotak', entri katalog persis.
       expect(p.source, ItemPredictionSource.catalog);
@@ -71,7 +71,7 @@ void main() {
       // bernama tepat 'air mineral' (hanya 'air mineral club', 'air minerale',
       // 'air mineral air minerale'). Ini mengunci perilaku aset yang dikirim.
       final ItemClassifier c = await _loaded();
-      final ItemPrediction p = c.classify('AQUA 600ML');
+      final ItemPrediction p = await c.classify('AQUA 600ML');
 
       expect(p.source, ItemPredictionSource.model);
       expect(p.topLabel, 'Minuman');
@@ -83,7 +83,7 @@ void main() {
   group('fallback', () {
     test('teks kosong setelah normalisasi jatuh ke fallback', () async {
       final ItemClassifier c = await _loaded();
-      final ItemPrediction p = c.classify('***');
+      final ItemPrediction p = await c.classify('***');
 
       expect(p.source, ItemPredictionSource.fallback);
       expect(p.topLabel, 'Perlu Review');
@@ -94,7 +94,7 @@ void main() {
 
     test('string kosong jatuh ke fallback', () async {
       final ItemClassifier c = await _loaded();
-      final ItemPrediction p = c.classify('');
+      final ItemPrediction p = await c.classify('');
 
       expect(p.source, ItemPredictionSource.fallback);
       expect(p.categoryId, kFallbackCategoryId);
@@ -105,7 +105,7 @@ void main() {
   group('model', () {
     test('label tak dikenal jatuh ke Lainnya, bukan melempar', () async {
       final ItemClassifier c = await _loaded();
-      final ItemPrediction p = c.classify('bulgogi rice premium');
+      final ItemPrediction p = await c.classify('bulgogi rice premium');
 
       expect(p.source, ItemPredictionSource.model);
       expect(p.categoryId, inInclusiveRange(1, 9));
@@ -117,7 +117,7 @@ void main() {
       // sedangkan kCategoryIdForName hanya mengenal 'Pakaian' dan akan
       // mengembalikan 9. Test ini menjaga paritas dengan oracle Python.
       final ItemClassifier c = await _loaded();
-      final ItemPrediction p = c.classify('sepatu sneakers');
+      final ItemPrediction p = await c.classify('sepatu sneakers');
 
       expect(p.source, ItemPredictionSource.model);
       expect(p.topLabel, 'Pakaian & Fashion');
@@ -139,7 +139,7 @@ void main() {
           'Pakaian & Fashion': 3,
         };
       final ItemClassifier c = await _loaded(model: tampered);
-      final ItemPrediction p = c.classify('sepatu sneakers');
+      final ItemPrediction p = await c.classify('sepatu sneakers');
 
       expect(p.source, ItemPredictionSource.model);
       expect(p.topLabel, 'Pakaian & Fashion');
@@ -152,7 +152,7 @@ void main() {
       // confidence 0.204, di bawah ambang 0.37. Ini jalur "model menebak,
       // tanyakan ke pengguna", berbeda dari fallback "tidak ada prediksi".
       final ItemClassifier c = await _loaded();
-      final ItemPrediction p = c.classify('xyzzy');
+      final ItemPrediction p = await c.classify('xyzzy');
 
       expect(p.source, ItemPredictionSource.model);
       expect(p.topLabel, 'Makanan');
@@ -163,7 +163,7 @@ void main() {
     test('tanpa katalog model tetap bekerja', () async {
       final ItemClassifier c = await _loaded();
       c.detachCatalogForTest();
-      final ItemPrediction p = c.classify('mie instan goreng');
+      final ItemPrediction p = await c.classify('mie instan goreng');
 
       expect(p.source, ItemPredictionSource.model);
       expect(p.topLabel, 'Makanan');
@@ -186,7 +186,7 @@ void main() {
       final ItemClassifier c = await _loaded(model: broken);
 
       expect(c.isReady, isFalse);
-      final ItemPrediction p = c.classify('mie instan goreng');
+      final ItemPrediction p = await c.classify('mie instan goreng');
       expect(p.source, ItemPredictionSource.fallback);
       // `fallback_label` dibaca sebelum bagian numerik artefak, jadi nilainya
       // tetap terpakai walau model gagal di-parse.
@@ -196,12 +196,12 @@ void main() {
 
       // Tanpa model yang siap, katalog pun tidak dipakai: aplikasi harus
       // menampilkan jalur review manual.
-      expect(c.classify('BERAS RAMOS 5KG').source, ItemPredictionSource.fallback);
+      expect((await c.classify('BERAS RAMOS 5KG')).source, ItemPredictionSource.fallback);
     });
 
     test('katalog rusak: isReady tetap true dan model dipakai', () async {
       final ItemClassifier c = await _loaded(catalog: <String, dynamic>{});
-      final ItemPrediction p = c.classify('mie instan goreng');
+      final ItemPrediction p = await c.classify('mie instan goreng');
 
       expect(c.isReady, isTrue);
       expect(p.source, ItemPredictionSource.model);
@@ -219,7 +219,7 @@ void main() {
       final ItemClassifier c = await _loaded(rules: <String, dynamic>{});
       expect(c.isReady, isTrue);
 
-      final ItemPrediction p = c.classify('AQUA CLUB 600ML');
+      final ItemPrediction p = await c.classify('AQUA CLUB 600ML');
       expect(p.source, ItemPredictionSource.catalog);
       expect(p.topLabel, 'Minuman');
       expect(p.categoryId, 2);
@@ -234,7 +234,7 @@ void main() {
 
       expect(() => c.classify(longLine), returnsNormally);
       expect(() => c.classify('Kaos Kaki Ünïcode 日本語'), returnsNormally);
-      expect(c.classify('Kaos Kaki Ünïcode 日本語').categoryId,
+      expect((await c.classify('Kaos Kaki Ünïcode 日本語')).categoryId,
           inInclusiveRange(1, 9));
     });
 
@@ -243,11 +243,11 @@ void main() {
 
       expect(await c.load(), isTrue);
       expect(c.isReady, isTrue);
-      expect(c.classify('BERAS RAMOS 5KG').source, ItemPredictionSource.catalog);
+      expect((await c.classify('BERAS RAMOS 5KG')).source, ItemPredictionSource.catalog);
     });
 
-    test('classify sebelum load mengembalikan fallback', () {
-      final ItemPrediction p = ItemClassifier().classify('mie instan goreng');
+    test('classify sebelum load mengembalikan fallback', () async {
+      final ItemPrediction p = await ItemClassifier().classify('mie instan goreng');
 
       expect(p.source, ItemPredictionSource.fallback);
       expect(p.categoryId, kFallbackCategoryId);
@@ -267,7 +267,7 @@ void main() {
       // `.tflite` nyata — paritas diuji di Python (export_tflite.py --verify).
       // Di sini kita hanya memastikan fixture cukup dan LinearClassifier siap.
       final ItemClassifier c = await _loaded();
-      final ItemPrediction p = c.classify(cases.first['raw'] as String);
+      final ItemPrediction p = await c.classify(cases.first['raw'] as String);
       expect(p.confidence, greaterThan(0.0));
     });
   });

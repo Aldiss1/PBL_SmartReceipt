@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show rootBundle;
@@ -8,6 +9,7 @@ import 'catalog_matcher.dart';
 import 'feature_extractor.dart';
 import 'linear_classifier.dart';
 import 'text_normalizer.dart';
+import 'tflite_classifier.dart';
 
 /// Lapisan yang menghasilkan sebuah [ItemPrediction].
 enum ItemPredictionSource {
@@ -76,6 +78,10 @@ class ItemClassifier {
   /// Tabel aturan normalisasi teks.
   static const String rulesAsset = 'assets/text_normalization_id.json';
 
+  /// Model TFLite; jalur utama inferensi. Bila gagal dimuat, jalur JSON
+  /// ([modelAsset]) dipakai.
+  static const String tfliteAsset = 'assets/model_kategori_linear.tflite';
+
   /// Ambang review bila artefak tidak menuliskan `review_threshold`.
   static const double _defaultReviewThreshold = 0.5;
 
@@ -84,7 +90,10 @@ class ItemClassifier {
 
   IndonesianTextPreprocessor _preprocessor = IndonesianTextPreprocessor();
   LinearClassifier? _classifier;
+  TfliteClassifier? _tflite;
   CatalogMatcher? _catalog;
+  /// Dimensi input TFLite; diambil dari `blocks` artefak JSON.
+  int _tfliteDimension = 0;
 
   /// `label_to_category_id` dari artefak model.
   ///
@@ -108,15 +117,35 @@ class ItemClassifier {
   /// Tidak pernah melempar: setiap aset yang gagal dibaca atau didekode dicatat
   /// lewat [debugPrint] dan komponennya dimatikan sendirian. Kembaliannya sama
   /// dengan [isReady].
+  ///
+  /// Model TFLite dicoba lebih dulu; bila gagal (aset tidak ada, runtime
+  /// LiteRT tidak tersedia, model rusak), jalur JSON tetap dipakai dan
+  /// kegagalan dicatat lewat [debugPrint].
   Future<bool> load() async {
     final Map<String, dynamic>? modelJson = await _readAsset(modelAsset);
     final Map<String, dynamic>? catalogJson = await _readAsset(catalogAsset);
     final Map<String, dynamic>? rulesJson = await _readAsset(rulesAsset);
-    return _apply(
+    final bool ready = _apply(
       modelJson: modelJson,
       catalogJson: catalogJson,
       rulesJson: rulesJson,
     );
+    if (ready) {
+      await _tryLoadTflite();
+    }
+    return ready;
+  }
+
+  /// Mencoba memuat model TFLite; tidak pernah melempar.
+  Future<void> _tryLoadTflite() async {
+    try {
+      final LiteRtRunner runner = await LiteRtRunner.fromAsset(tfliteAsset);
+      _tflite?.close();
+      _tflite = TfliteClassifier(runner);
+    } catch (error) {
+      _tflite = null;
+      debugPrint('ItemClassifier: TFLite gagal dimuat, jalur JSON aktif: $error');
+    }
   }
 
   /// Jalur pemuatan untuk test: memakai isi aset yang sudah dibaca pemanggil,
@@ -149,7 +178,7 @@ class ItemClassifier {
   /// Sebelum [load]/[loadFromJson] berhasil dan setelah [dispose], hasilnya
   /// selalu prediksi fallback (`needsReview` true, id [kFallbackCategoryId]),
   /// bukan exception: pemanggil boleh memanggilnya kapan saja.
-  ItemPrediction classify(String rawText) {
+  Future<ItemPrediction> classify(String rawText) async {
     final String normalized;
     try {
       normalized = _preprocessor.normalize(rawText);
@@ -192,6 +221,16 @@ class ItemClassifier {
       return _fallbackPrediction();
     }
 
+    // Jalur TFLite: dicoba lebih dulu; kegagalan satu kali jatuh ke JSON.
+    final TfliteClassifier? tflite = _tflite;
+    if (tflite != null) {
+      try {
+        return await _classifyWithTflite(tflite, classifier, normalized);
+      } catch (error) {
+        debugPrint('ItemClassifier: prediksi TFLite gagal, jalur JSON: $error');
+      }
+    }
+
     try {
       final LinearPrediction prediction = classifier.predict(normalized);
       return ItemPrediction(
@@ -205,6 +244,62 @@ class ItemClassifier {
       debugPrint('ItemClassifier: prediksi model gagal: $error');
       return _fallbackPrediction();
     }
+  }
+
+  /// Prediksi lewat TFLite dengan metadata gerbang review dari jalur JSON.
+  Future<ItemPrediction> _classifyWithTflite(
+    TfliteClassifier tflite,
+    LinearClassifier classifier,
+    String normalized,
+  ) async {
+    final SparseVector vector = classifier.features.transform(normalized);
+    if (vector.isEmpty) {
+      // Vektor kosong: paritas dengan jalur JSON — needsReview true, label
+      // argmax dari intercept (TFLite tetap dipanggil agar distribusi jujur).
+      final Float32List zeroInput = Float32List(_tfliteDimension);
+      final Float32List probabilities = await tflite.predictDense(zeroInput);
+      return _predictionFromProbabilities(
+        probabilities,
+        classifier,
+        hasFeatures: false,
+      );
+    }
+    final Float32List dense = Float32List(_tfliteDimension);
+    vector.values.forEach((int index, double value) {
+      if (index >= 0 && index < _tfliteDimension) {
+        dense[index] = value;
+      }
+    });
+    final Float32List probabilities = await tflite.predictDense(dense);
+    return _predictionFromProbabilities(
+      probabilities,
+      classifier,
+      hasFeatures: true,
+    );
+  }
+
+  /// Mengubah distribusi probabilitas TFLite menjadi [ItemPrediction],
+  /// memakai ambang review dan peta label dari artefak JSON.
+  ItemPrediction _predictionFromProbabilities(
+    Float32List probabilities,
+    LinearClassifier classifier,
+    {required bool hasFeatures}
+  ) {
+    int top = 0;
+    for (int i = 1; i < probabilities.length; i++) {
+      if (probabilities[i] > probabilities[top]) {
+        top = i;
+      }
+    }
+    final String topLabel = classifier.model.classes[top];
+    final double confidence = probabilities[top];
+    return ItemPrediction(
+      topLabel: topLabel,
+      categoryId: _categoryIdForLabel(topLabel),
+      confidence: confidence,
+      needsReview: !hasFeatures || confidence < classifier.reviewThreshold,
+      source: ItemPredictionSource.model,
+    );
   }
 
   /// Melepas lapisan katalog; dipakai test untuk membuktikan model tetap
@@ -221,6 +316,8 @@ class ItemClassifier {
   /// [load] atau [loadFromJson] memulihkannya.
   void dispose() {
     _classifier = null;
+    _tflite?.close();
+    _tflite = null;
     _catalog = null;
     _isReady = false;
   }
@@ -293,6 +390,10 @@ class ItemClassifier {
         _isReady = false;
       }
     }
+
+    // Dimensi input TFLite mengikuti lebar koefisien artefak (word + char_wb);
+    // default nol saat artefak JSON tidak tersedia.
+    _tfliteDimension = _classifier?.model.dimension ?? 0;
 
     return _isReady;
   }

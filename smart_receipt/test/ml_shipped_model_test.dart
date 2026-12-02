@@ -81,7 +81,7 @@ typedef _TestMetrics = ({
 ///
 /// `coverage` = porsi yang tidak ditandai review; `acceptedAccuracy` dihitung
 /// hanya atas item yang diterima, sama seperti gate validasi Python.
-_TestMetrics _measureTestSet() {
+Future<_TestMetrics> _measureTestSet() async {
   int correct = 0;
   int accepted = 0;
   int acceptedCorrect = 0;
@@ -89,7 +89,7 @@ _TestMetrics _measureTestSet() {
 
   for (final Map<String, dynamic> sample in _samples) {
     final ItemPrediction prediction =
-        _classifier.classify(sample['raw'] as String);
+        await _classifier.classify(sample['raw'] as String);
     final int truth = (sample['categoryId'] as num).toInt();
     final bool isCorrect = prediction.categoryId == truth;
 
@@ -168,7 +168,7 @@ double _macroF1OverUnion(List<int> gold, List<int> predicted) {
 }
 
 /// Akurasi, cakupan, akurasi-diterima, dan macro-F1 pada set uji CORD.
-_CordMetrics _measureCord() {
+Future<_CordMetrics> _measureCord() async {
   final List<int> gold = <int>[];
   final List<int> predicted = <int>[];
   int accepted = 0;
@@ -177,7 +177,7 @@ _CordMetrics _measureCord() {
   for (final Map<String, dynamic> item in _cordCases) {
     final int truth = (item['categoryId'] as num).toInt();
     final ItemPrediction prediction =
-        _classifier.classify(item['raw'] as String);
+        await _classifier.classify(item['raw'] as String);
     gold.add(truth);
     predicted.add(prediction.categoryId);
     if (!prediction.needsReview) {
@@ -273,11 +273,11 @@ void main() {
     );
   });
 
-  test('regresi pada set uji: akurasi, cakupan, akurasi diterima', () {
+  test('regresi pada set uji: akurasi, cakupan, akurasi diterima', () async {
     // Split test, 300 sampel berimbang (20/label) dari produk yang tidak pernah
     // dilihat model. Gate rencana 0,92 diukur pada validasi (test sebelumnya);
     // di sini ambangnya lantai regresi — lihat komentar konstanta di atas.
-    final _TestMetrics result = _measureTestSet();
+    final _TestMetrics result = await _measureTestSet();
 
     final double accuracy = result.correct / result.total;
     final double coverage = result.accepted / result.total;
@@ -319,7 +319,7 @@ void main() {
   });
 
   test('gate CORD: akurasi 9 kategori, cakupan, akurasi diterima, macro-F1',
-      () {
+      () async {
     // 182 baris CORD test asli (real_struk_indonesia.csv) setelah dedup
     // verbatim terhadap real_struk_train.csv. Fixture dibangkitkan
     // ML/make_fixtures.py dari artefak yang dikirim.
@@ -335,7 +335,7 @@ void main() {
       reason: 'artifact_sha256 adalah sha256 heksadesimal 64 karakter',
     );
 
-    final _CordMetrics result = _measureCord();
+    final _CordMetrics result = await _measureCord();
     final double accuracy = result.correct / result.total;
     final double coverage = result.accepted / result.total;
     final double acceptedAccuracy =
@@ -409,7 +409,7 @@ void main() {
     );
   });
 
-  test('latensi rata-rata classify di bawah $_maxMeanMillis ms per item', () {
+  test('latensi rata-rata classify di bawah $_maxMeanMillis ms per item', () async {
     // Teks struk realistis dari dataset evaluasi, bukan string sintetis yang
     // semuanya menormalkan ke satu kalimat pendek.
     const int iterations = 1000;
@@ -418,12 +418,12 @@ void main() {
 
     // Pemanasan JIT supaya angka yang dilaporkan bukan biaya kompilasi awal.
     for (int i = 0; i < 100; i++) {
-      _classifier.classify(textAt(i));
+      await _classifier.classify(textAt(i));
     }
 
     final Stopwatch stopwatch = Stopwatch()..start();
     for (int i = 0; i < iterations; i++) {
-      _classifier.classify(textAt(i));
+      await _classifier.classify(textAt(i));
     }
     stopwatch.stop();
 

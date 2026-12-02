@@ -31,6 +31,10 @@ dependencies:
   flutter:
     sdk: flutter
 
+  # On-device TFLite inference for the item category model
+  # (assets/model_kategori_linear.tflite). API docs: pub.dev/packages/flutter_litert
+  flutter_litert: ^4.2.0
+
   shared_preferences: ^2.3.2
 
   # Database Lokal

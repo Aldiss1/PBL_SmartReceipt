@@ -101,6 +101,7 @@ flutter:
   # karena aset yang hilang menggagalkan build.
   assets:
     - assets/model_kategori_linear.json
+    - assets/model_kategori_linear.tflite
     - assets/text_normalization_id.json
     - assets/katalog_produk.json
     - assets/eval_dataset_dummy.json

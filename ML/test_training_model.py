@@ -25,3 +25,20 @@ def test_predict_proba_is_not_saturated():
     """Posterior NB saturasi ~1.000; softmax LR harus memberi nilai antara."""
     proba = _fit().predict_proba(["mie instan goreng"]).max()
     assert 0.3 < proba < 1.0 - 1e-6
+
+
+def test_build_svm_rbf_model_uses_union_features_and_rbf_kernel():
+    model = T.build_svm_rbf_model()
+    assert list(model.named_steps) == ["features", "clf"]
+    clf = model.named_steps["clf"]
+    assert type(clf).__name__ == "SVC"
+    assert clf.kernel == "rbf"
+    assert clf.C == 10.0
+    assert clf.gamma == "scale"
+
+
+def test_model_variants_exposes_svm_rbf_without_changing_production_default():
+    assert "svm_rbf" in T.MODEL_VARIANTS
+    assert T.MODEL_VARIANTS["svm_rbf"] is T.build_svm_rbf_model
+    # Produksi tetap regresi logistik: varian baru tidak boleh menggantikannya.
+    assert type(T.build_model().named_steps["clf"]).__name__ == "LogisticRegression"

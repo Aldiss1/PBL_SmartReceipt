@@ -32,6 +32,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
+from sklearn.svm import SVC
 
 from features import build_features
 from preprocessing import TextPreprocessor
@@ -297,12 +298,35 @@ def build_lr_char_model(
     )
 
 
+def build_svm_rbf_model(
+    C: float = 10.0,
+    gamma: str | float = "scale",
+) -> Pipeline:
+    """SVM RBF di atas fitur union — pembanding dari notebook Rijal.
+
+    Hyperparameter disalin dari `uts/rijal_svm_rbf.ipynb` (C=10, gamma=scale),
+    sehingga tabel perbandingan mengukur angka yang sama dengan notebook.
+    Fitur tetap `features.build_features()` agar satu-satunya yang berbeda
+    antar varian adalah pengklasifikasinya.
+
+    Varian ini **tidak pernah diekspor**: SVM tidak punya bentuk koefisien
+    linier yang bisa dijalankan mesin Dart. Hanya `lr_union` yang dikirim ke
+    aplikasi.
+    """
+    return Pipeline(
+        [
+            ("features", build_features()),
+            ("clf", SVC(kernel="rbf", C=C, gamma=gamma, cache_size=2000)),
+        ]
+    )
+
 #: Varian untuk tabel perbandingan di `compare_models.py`. Bukan artefak
 #: produksi: hanya `lr_union` (alias `build_model`) yang diekspor.
 MODEL_VARIANTS: dict[str, Callable[[], Pipeline]] = {
     "nb_char": build_nb_model,
     "lr_char": build_lr_char_model,
     "lr_union": build_model,
+    "svm_rbf": build_svm_rbf_model,
 }
 
 

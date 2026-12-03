@@ -27,16 +27,28 @@ subprojects {
 // defaults to the host JDK 21).
 subprojects {
     if (name != "app") {
-        afterEvaluate {
-            val javaTarget = tasks
-                .withType<JavaCompile>()
-                .firstOrNull()
-                ?.targetCompatibility
-                ?: return@afterEvaluate
-            val normalizedTarget = if (javaTarget == "8") "1.8" else javaTarget
-            val jvmTarget = JvmTarget.fromTarget(normalizedTarget)
+        plugins.withId("com.android.library") {
             tasks.withType<KotlinCompile>().configureEach {
-                compilerOptions.jvmTarget.set(jvmTarget)
+                val javaTaskName = name.replace("Kotlin", "JavaWithJavac")
+                val javaTarget = (tasks.findByName(javaTaskName) as? JavaCompile)
+                    ?.targetCompatibility
+                    ?: run {
+                        val androidExt = extensions.findByName("android")
+                        val compileOptions = androidExt
+                            ?.javaClass
+                            ?.methods
+                            ?.firstOrNull { it.name == "getCompileOptions" }
+                            ?.invoke(androidExt)
+                        compileOptions
+                            ?.javaClass
+                            ?.methods
+                            ?.firstOrNull { it.name == "getTargetCompatibility" }
+                            ?.invoke(compileOptions)
+                            ?.toString()
+                    }
+                    ?: "11"
+                val normalized = if (javaTarget == "8") "1.8" else javaTarget
+                compilerOptions.jvmTarget.set(JvmTarget.fromTarget(normalized))
             }
         }
     }

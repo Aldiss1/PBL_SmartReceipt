@@ -48,6 +48,9 @@ dependencies:
   # On-device image preprocessing: rotation, brightness, blur detection.
   image: ^4.2.0
 
+  # On-device TFLite runtime for the Naive Bayes classifier.
+  tflite_flutter: ^0.12.1
+
   # State Management
   provider: ^6.1.0
 
@@ -70,6 +73,7 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   sqflite_common_ffi: ^2.4.3
+  sqlite3: 3.7.0
 
 # `package:sqlite3` (pulled in by sqflite_common_ffi for tests) downloads a
 # prebuilt SQLite binary from GitHub during its build hook. That hook also runs
@@ -96,8 +100,8 @@ flutter:
 
   # To add assets to your application, add an assets section, like this:
   assets:
-    - assets/model_kategori_produk.json
-    - assets/naive_bayes.json
+    - assets/model_kategori_produk.bin
+    - assets/model_kategori_produk.tflite
     - assets/text_normalization_id.json
     - assets/eval_dataset_dummy.json
 

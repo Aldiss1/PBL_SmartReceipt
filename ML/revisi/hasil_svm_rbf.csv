@@ -1,0 +1,2 @@
+Model,Akurasi,Presisi (macro),Recall (macro),F1-Score (macro),F1-Score (weighted),C,gamma,Waktu Latih (detik)
+Support Vector Machine (RBF),0.7658227848101266,0.7767648294879986,0.7341967958262402,0.7426356218304939,0.759366104110086,10.0,scale,12.46

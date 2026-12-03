@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show ByteData, rootBundle;
 
 import '../models/categories.dart';
+import 'tflite_nb_runner.dart';
 
 /// Result of classifying one item name with the TF-IDF + Naive Bayes model.
 class TfidfPrediction {
@@ -151,25 +153,128 @@ class TfidfNaiveBayesEngine {
     'Tagihan & Utilitas': kFallbackCategoryId,
   };
 
+  /// Optional TFLite runner. When the native interpreter is available (Android,
+  /// iOS) it executes the exported Naive Bayes dense layer; otherwise the same
+  /// weights loaded from the binary are scored in pure Dart.
+  TfliteNaiveBayesRunner? _runner;
+
+  /// True when predictions are being served by the TFLite interpreter.
+  bool get usesTflite => _runner?.isReady ?? false;
+
   /// Loads and validates the exported model from `assets/`.
+  ///
+  /// The shipped artifact is a binary (`model_kategori_produk.bin`) carrying the
+  /// vectorizer contract and weights, plus the TFLite model
+  /// (`model_kategori_produk.tflite`) used for on-device inference. JSON is no
+  /// longer part of the shipped model.
   ///
   /// Safe to call more than once; subsequent calls are no-ops.
   Future<void> load({
-    String assetPath = 'assets/model_kategori_produk.json',
+    String assetPath = 'assets/model_kategori_produk.bin',
+    String tfliteAssetPath = 'assets/model_kategori_produk.tflite',
+    bool enableTflite = true,
   }) async {
     if (isLoaded) {
       return;
     }
-    final String raw;
+    final ByteData raw;
     try {
-      raw = await rootBundle.loadString(assetPath);
+      raw = await rootBundle.load(assetPath);
     } catch (e) {
       throw TfidfModelException('Gagal membaca model "$assetPath": $e');
     }
-    loadFromJsonString(raw);
+    loadFromBinary(raw);
+    if (enableTflite) {
+      final TfliteNaiveBayesRunner runner = TfliteNaiveBayesRunner();
+      final bool ok = await runner.load(
+        vocabSize: _vocabulary!.length,
+        classCount: _classes.length,
+        assetPath: tfliteAssetPath,
+      );
+      _runner = ok ? runner : null;
+    }
   }
 
-  /// Synchronous loader used by tests and by [load].
+  /// Parses the shipped binary model. Exposed for tests and for platforms that
+  /// provide their own byte source.
+  void loadFromBinary(ByteData data) {
+    _runner = null;
+    final Uint8List bytes = data.buffer.asUint8List(
+      data.offsetInBytes,
+      data.lengthInBytes,
+    );
+    final ByteData view = ByteData.sublistView(bytes);
+    int offset = 0;
+
+    String readMagic() {
+      final String magic = String.fromCharCodes(bytes.sublist(offset, offset + 5));
+      offset += 5;
+      return magic;
+    }
+
+    String readString16() {
+      final int length = view.getUint16(offset, Endian.little);
+      offset += 2;
+      final String value = utf8.decode(bytes.sublist(offset, offset + length));
+      offset += length;
+      return value;
+    }
+
+    if (readMagic() != 'SRNB1') {
+      throw TfidfModelException('Berkas model biner tidak dikenali.');
+    }
+    _minN = view.getUint16(offset, Endian.little);
+    offset += 2;
+    _maxN = view.getUint16(offset, Endian.little);
+    offset += 2;
+    _usesApplicationPreprocessing = bytes[offset] == 1;
+    offset += 1;
+    _reviewMargin = view.getFloat32(offset, Endian.little);
+    offset += 4;
+
+    final int classCount = view.getUint16(offset, Endian.little);
+    offset += 2;
+    final List<String> classes = <String>[];
+    for (int i = 0; i < classCount; i++) {
+      classes.add(readString16());
+    }
+
+    final int vocabSize = view.getUint32(offset, Endian.little);
+    offset += 4;
+    final Map<String, int> vocabulary = <String, int>{};
+    for (int i = 0; i < vocabSize; i++) {
+      vocabulary[readString16()] = i;
+    }
+
+    final List<double> idf = <double>[
+      for (int i = 0; i < vocabSize; i++) view.getFloat32(offset + i * 4, Endian.little),
+    ];
+    offset += vocabSize * 4;
+
+    final List<double> prior = <double>[
+      for (int i = 0; i < classCount; i++) view.getFloat32(offset + i * 4, Endian.little),
+    ];
+    offset += classCount * 4;
+
+    final List<List<double>> featureLogProb = <List<double>>[
+      for (int c = 0; c < classCount; c++)
+        <double>[
+          for (int i = 0; i < vocabSize; i++)
+            view.getFloat32(offset + (c * vocabSize + i) * 4, Endian.little),
+        ],
+    ];
+
+    _classes = classes;
+    _vocabulary = vocabulary;
+    _idf = idf;
+    _classLogPrior = prior;
+    _featureLogProb = featureLogProb;
+    _validate();
+  }
+
+  /// Legacy synchronous loader kept for unit tests and in-memory fixtures.
+  ///
+  /// The shipped model no longer uses JSON; see [load].
   void loadFromJsonString(String rawJson) {
     final Map<String, dynamic> json;
     try {
@@ -180,8 +285,9 @@ class TfidfNaiveBayesEngine {
     loadFromMap(json);
   }
 
-  /// Builds the model from an already-decoded map.
+  /// Builds the model from an already-decoded map (test fixtures only).
   void loadFromMap(Map<String, dynamic> json) {
+    _runner = null;
     final Object? classes = json['classes'];
     final Object? vocab = json['vocabulary'];
     final Object? idf = json['idf'];
@@ -354,6 +460,10 @@ class TfidfNaiveBayesEngine {
   /// Uses the standard multinomial NB formula recovered from the export:
   /// `log_prior_c + Σ x_i * log_prob_ci`.
   List<double> decisionScores(Map<int, double> vector) {
+    final List<double>? tfliteScores = _runner?.logits(_dense(vector));
+    if (tfliteScores != null) {
+      return tfliteScores;
+    }
     return <double>[
       for (int c = 0; c < _classes.length; c++)
         _classLogPrior![c] +
@@ -363,6 +473,15 @@ class TfidfNaiveBayesEngine {
                   sum + e.value * _featureLogProb![c][e.key],
             ),
     ];
+  }
+
+  /// Expands the sparse vector into the dense input the TFLite layer expects.
+  Float32List _dense(Map<int, double> vector) {
+    final Float32List dense = Float32List(_vocabulary!.length);
+    vector.forEach((int index, double value) {
+      dense[index] = value;
+    });
+    return dense;
   }
 
   /// Classifies [text] into a model label plus mapped app category id.

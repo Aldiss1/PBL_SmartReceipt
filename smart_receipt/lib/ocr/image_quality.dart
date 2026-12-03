@@ -1,7 +1,10 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
+
+import 'image_denoiser.dart';
 
 /// Preprocessing result applied to a captured receipt image, plus the quality
 /// signals used to warn the user about problems that hurt OCR accuracy.
@@ -16,6 +19,8 @@ class ImageQualityReport {
     this.lowLight = false,
     this.blurry = false,
     this.rotated = false,
+    this.noiseRatio = 0,
+    this.denoised = false,
   });
 
   /// Mean luminance, 0 (black) .. 255 (white).
@@ -38,8 +43,14 @@ class ImageQualityReport {
   final bool blurry;
   final bool rotated;
 
+  /// Fraction of pixels flagged as impulse/speckle noise before denoising.
+  final double noiseRatio;
+
+  /// True when the median despeckle pass was applied.
+  final bool denoised;
+
   /// True when at least one quality issue could degrade recognition.
-  bool get hasIssue => lowLight || blurry || rotated;
+  bool get hasIssue => lowLight || blurry || rotated || denoised;
 
   /// Human readable issues for the UI.
   List<String> get issues {
@@ -53,6 +64,9 @@ class ImageQualityReport {
     if (rotated) {
       out.add('Gambar diputar $rotationDegrees° agar teks tegak');
     }
+    if (denoised) {
+      out.add('Bintik noise dihapus otomatis (median filter)');
+    }
     return out;
   }
 }
@@ -63,6 +77,11 @@ const double kBlurThreshold = 45;
 
 /// Below this mean luminance we treat the capture as low-light.
 const double kLowLightThreshold = 82;
+
+/// Minimum grey level a large region must reach before it can be white receipt
+/// paper. `prepare()` brightens low-light captures, so a genuine sheet sits well
+/// above this while a dark keyboard or desk does not.
+const int kMinPaperLevel = 100;
 
 class ImagePreprocessor {
   /// Longest edge used for OCR.
@@ -292,31 +311,234 @@ class ImagePreprocessor {
     return analysis.region != null || analysis.fillsFrame;
   }
 
-  /// Shared bright-region analysis behind [detectPaperBounds] and
+  /// Shared paper analysis behind [detectPaperBounds] and
   /// [containsReceiptPaper].
+  ///
+  /// Two detectors run in order:
+  /// 1. **Coloured sheet** — a red/yellow/blue receipt is a large, saturated,
+  ///    roughly rectangular region. White paper has almost zero saturation, so
+  ///    this path never fires for an ordinary receipt.
+  /// 2. **Bright sheet** — the original white-paper detector, used as fallback.
   Future<_PaperAnalysis?> _analyzePaper(String preparedPath) async {
     final img.Image? decoded = await _decode(preparedPath);
     if (decoded == null) {
       return null;
     }
+    return _analyzeDecoded(decoded);
+  }
 
+  _PaperAnalysis? _analyzeDecoded(img.Image decoded) {
     // Only proportions and large blobs matter, so work small: this keeps the
     // connected-component pass cheap even for a 12 MP gallery photo.
-    final img.Image gray = img.grayscale(
-      decoded.width > 320 ? img.copyResize(decoded, width: 320) : decoded,
-    );
-    final int w = gray.width;
-    final int h = gray.height;
+    final img.Image small = decoded.width > 320
+        ? img.copyResize(decoded, width: 320)
+        : decoded;
+    final int w = small.width;
+    final int h = small.height;
     if (w < 8 || h < 8) {
       return null;
     }
     final int total = w * h;
 
-    final List<int> histogram = List<int>.filled(256, 0);
+    // Cache colour + luminance + saturation once so both detectors share it.
+    final Uint8List reds = Uint8List(total);
+    final Uint8List greens = Uint8List(total);
+    final Uint8List blues = Uint8List(total);
+    final Uint8List lums = Uint8List(total);
+    final Uint8List sats = Uint8List(total);
     for (int y = 0; y < h; y++) {
       for (int x = 0; x < w; x++) {
-        histogram[gray.getPixel(x, y).r.toInt().clamp(0, 255)]++;
+        final img.Pixel p = small.getPixel(x, y);
+        final int i = y * w + x;
+        final int r = p.r.toInt().clamp(0, 255);
+        final int g = p.g.toInt().clamp(0, 255);
+        final int b = p.b.toInt().clamp(0, 255);
+        reds[i] = r;
+        greens[i] = g;
+        blues[i] = b;
+        lums[i] = ((r * 299 + g * 587 + b * 114) ~/ 1000).clamp(0, 255);
+        final int mx = math.max(r, math.max(g, b));
+        final int mn = math.min(r, math.min(g, b));
+        sats[i] = mx == 0 ? 0 : (((mx - mn) * 255) ~/ mx).clamp(0, 255);
       }
+    }
+
+    final _PaperAnalysis? colored = _coloredSheet(
+      reds: reds,
+      greens: greens,
+      blues: blues,
+      lums: lums,
+      sats: sats,
+      w: w,
+      h: h,
+      total: total,
+      decoded: decoded,
+    );
+    if (colored != null) {
+      return colored;
+    }
+    return _brightSheet(
+      lums: lums,
+      w: w,
+      h: h,
+      total: total,
+      decoded: decoded,
+    );
+  }
+
+  /// Detects a coloured (red/yellow/blue) receipt sheet.
+  ///
+  /// The sheet is the largest region of one dominant saturated colour. Column
+  /// and row projection profiles are used instead of a raw connected component
+  /// because black print cuts thin holes across the paper: a component would
+  /// shatter into strips, while every column still contains plenty of coloured
+  /// paper. Returns `null` when no plausible coloured sheet exists, so the
+  /// caller can fall back to the bright/white detector.
+  _PaperAnalysis? _coloredSheet({
+    required Uint8List reds,
+    required Uint8List greens,
+    required Uint8List blues,
+    required Uint8List lums,
+    required Uint8List sats,
+    required int w,
+    required int h,
+    required int total,
+    required img.Image decoded,
+  }) {
+    const int minSat = 40; // ~0.16 saturation; pastel paper still qualifies
+    const int minLum = 35;
+    const int hueBins = 12;
+
+    // Dominant hue among saturated pixels.
+    final List<int> hueCount = List<int>.filled(hueBins, 0);
+    for (int i = 0; i < total; i++) {
+      if (sats[i] < minSat || lums[i] < minLum) {
+        continue;
+      }
+      hueCount[_hueBin(reds[i], greens[i], blues[i])]++;
+    }
+    int bestHue = -1;
+    int bestHueCount = 0;
+    for (int bin = 0; bin < hueBins; bin++) {
+      if (hueCount[bin] > bestHueCount) {
+        bestHueCount = hueCount[bin];
+        bestHue = bin;
+      }
+    }
+    // A few coloured specks are not a sheet.
+    if (bestHue < 0 || bestHueCount < total * 0.05) {
+      return null;
+    }
+
+    // Mean colour of the dominant hue bin, then a tolerance mask around it.
+    int sumR = 0;
+    int sumG = 0;
+    int sumB = 0;
+    int count = 0;
+    for (int i = 0; i < total; i++) {
+      if (sats[i] < minSat || lums[i] < minLum) {
+        continue;
+      }
+      if (_hueBin(reds[i], greens[i], blues[i]) != bestHue) {
+        continue;
+      }
+      sumR += reds[i];
+      sumG += greens[i];
+      sumB += blues[i];
+      count++;
+    }
+    if (count == 0) {
+      return null;
+    }
+    final int paperR = sumR ~/ count;
+    final int paperG = sumG ~/ count;
+    final int paperB = sumB ~/ count;
+
+    // Tolerance absorbs shading and JPEG noise while excluding black print and
+    // white margins, which are far from the paper colour.
+    const int tolerance = 90;
+    final List<bool> mask = List<bool>.filled(total, false);
+    for (int i = 0; i < total; i++) {
+      if (sats[i] < 30 || lums[i] < minLum) {
+        continue;
+      }
+      final int distance = math.max(
+        (reds[i] - paperR).abs(),
+        math.max((greens[i] - paperG).abs(), (blues[i] - paperB).abs()),
+      );
+      if (distance <= tolerance) {
+        mask[i] = true;
+      }
+    }
+
+    // Black print cuts full-width holes across the sheet, so the raw mask is
+    // split into thin strips. Dilating bridges those gaps (up to 2×radius), and
+    // the largest connected blob after dilation is the sheet.
+    final int radius = math.max(2, (math.min(w, h) * 0.012).round());
+    final List<bool> dilated = _dilateMask(mask, w, h, radius);
+    final List<int>? box = _largestComponentBox(dilated, w, h);
+    if (box == null) {
+      return null;
+    }
+
+    // Shrink the dilated bounds back to the true sheet extent.
+    final int x0 = (box[0] + radius).clamp(0, w - 1);
+    final int y0 = (box[1] + radius).clamp(0, h - 1);
+    final int x1 = (box[2] - radius + 1).clamp(x0 + 1, w);
+    final int y1 = (box[3] - radius + 1).clamp(y0 + 1, h);
+    final double boxW = (x1 - x0).toDouble();
+    final double boxH = (y1 - y0).toDouble();
+    if (boxW < 8 || boxH < 8) {
+      return null;
+    }
+
+    int inside = 0;
+    for (int y = y0; y < y1; y++) {
+      final int rowOffset = y * w;
+      for (int x = x0; x < x1; x++) {
+        if (mask[rowOffset + x]) {
+          inside++;
+        }
+      }
+    }
+    final double fill = inside / (boxW * boxH);
+    final double areaFraction = (boxW * boxH) / total;
+    final double aspect = boxH / boxW;
+
+    // Coloured paper with black print loses some fill, so the bar is lower
+    // than for solid white paper. The area and aspect checks reject a coloured
+    // mug, a pen, or a logo printed on a white receipt.
+    if (fill < 0.35 || areaFraction < 0.06 || aspect < 0.35 || aspect > 4.5) {
+      return null;
+    }
+
+    final double scaleX = decoded.width / w;
+    final double scaleY = decoded.height / h;
+    if (areaFraction > 0.97) {
+      return _PaperAnalysis(region: null, fillsFrame: fill >= 0.4);
+    }
+    return _PaperAnalysis(
+      region: ImageRegion(
+        x0 * scaleX,
+        y0 * scaleY,
+        x1 * scaleX,
+        y1 * scaleY,
+      ),
+      fillsFrame: false,
+    );
+  }
+
+  /// Original white-paper detector: the brightest large rectangular region.
+  _PaperAnalysis? _brightSheet({
+    required Uint8List lums,
+    required int w,
+    required int h,
+    required int total,
+    required img.Image decoded,
+  }) {
+    final List<int> histogram = List<int>.filled(256, 0);
+    for (int i = 0; i < total; i++) {
+      histogram[lums[i]]++;
     }
 
     // Paper is the brightest *large* area. Taking the highest grey level that
@@ -325,22 +547,23 @@ class ImagePreprocessor {
     // between keys and key gaps, merging the paper with the background so the
     // sheet and the whole frame become one blob.
     final int paperLevel = _brightLevel(histogram, total);
-    if (paperLevel <= 0) {
+    // A real sheet is bright. When the brightest *populous* level is dark, the
+    // level is actually a dark surface that dominates the frame (keyboard keys,
+    // a dark desk) and there is no white paper to find. Rejecting it prevents
+    // the whole frame from being treated as one bright sheet.
+    if (paperLevel < kMinPaperLevel) {
       return const _PaperAnalysis(region: null, fillsFrame: false);
     }
     // A little below the paper tone, so paper that is unevenly lit still reads
     // as bright while the next-darkest surface (a keyboard, a desk) does not.
     final int threshold = math.max(1, paperLevel - 30);
 
-    // Bright pixels are the paper candidates.
     final List<bool> bright = List<bool>.filled(total, false);
     int brightCount = 0;
-    for (int y = 0; y < h; y++) {
-      for (int x = 0; x < w; x++) {
-        if (gray.getPixel(x, y).r > threshold) {
-          bright[y * w + x] = true;
-          brightCount++;
-        }
+    for (int i = 0; i < total; i++) {
+      if (lums[i] > threshold) {
+        bright[i] = true;
+        brightCount++;
       }
     }
     if (brightCount == 0) {
@@ -465,6 +688,220 @@ class ImagePreprocessor {
     );
   }
 
+  /// Bucket for a hue in 30-degree steps (0..11). Used to find the dominant
+  /// paper colour without a full HSV conversion per pixel.
+  int _hueBin(int r, int g, int b) {
+    final int mx = math.max(r, math.max(g, b));
+    final int mn = math.min(r, math.min(g, b));
+    final int delta = mx - mn;
+    if (delta == 0) {
+      return 0;
+    }
+    double hue;
+    if (mx == r) {
+      hue = 60.0 * (((g - b) / delta) % 6);
+    } else if (mx == g) {
+      hue = 60.0 * (((b - r) / delta) + 2);
+    } else {
+      hue = 60.0 * (((r - g) / delta) + 4);
+    }
+    if (hue < 0) {
+      hue += 360;
+    }
+    return (hue / 30).floor().clamp(0, 11);
+  }
+
+  /// Grows [mask] by [radius] pixels along both axes (a cheap L∞ dilation).
+  /// Used to bridge the thin black-print gaps that split a coloured sheet.
+  List<bool> _dilateMask(List<bool> mask, int w, int h, int radius) {
+    final List<bool> horizontal = List<bool>.filled(w * h, false);
+    for (int y = 0; y < h; y++) {
+      final int offset = y * w;
+      int last = -1000000;
+      for (int x = 0; x < w; x++) {
+        if (mask[offset + x]) {
+          last = x;
+        }
+        if (x - last <= radius) {
+          horizontal[offset + x] = true;
+        }
+      }
+      last = 1000000;
+      for (int x = w - 1; x >= 0; x--) {
+        if (mask[offset + x]) {
+          last = x;
+        }
+        if (last - x <= radius) {
+          horizontal[offset + x] = true;
+        }
+      }
+    }
+
+    final List<bool> out = List<bool>.filled(w * h, false);
+    for (int x = 0; x < w; x++) {
+      int last = -1000000;
+      for (int y = 0; y < h; y++) {
+        if (horizontal[y * w + x]) {
+          last = y;
+        }
+        if (y - last <= radius) {
+          out[y * w + x] = true;
+        }
+      }
+      last = 1000000;
+      for (int y = h - 1; y >= 0; y--) {
+        if (horizontal[y * w + x]) {
+          last = y;
+        }
+        if (last - y <= radius) {
+          out[y * w + x] = true;
+        }
+      }
+    }
+    return out;
+  }
+
+  /// Bounding box and pixel count of the largest 4-connected blob in [mask],
+  /// returned as `[minX, minY, maxX, maxY, count]`.
+  List<int>? _largestComponentBox(List<bool> mask, int w, int h) {
+    final int total = w * h;
+    final List<bool> visited = List<bool>.filled(total, false);
+    final List<int> stack = <int>[];
+    int bestCount = 0;
+    int bestMinX = 0;
+    int bestMinY = 0;
+    int bestMaxX = 0;
+    int bestMaxY = 0;
+
+    for (int start = 0; start < total; start++) {
+      if (!mask[start] || visited[start]) {
+        continue;
+      }
+      visited[start] = true;
+      stack.add(start);
+      int count = 0;
+      int minX = w;
+      int minY = h;
+      int maxX = -1;
+      int maxY = -1;
+
+      while (stack.isNotEmpty) {
+        final int index = stack.removeLast();
+        final int x = index % w;
+        final int y = index ~/ w;
+        count++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+
+        if (x > 0) {
+          final int n = index - 1;
+          if (!visited[n] && mask[n]) {
+            visited[n] = true;
+            stack.add(n);
+          }
+        }
+        if (x < w - 1) {
+          final int n = index + 1;
+          if (!visited[n] && mask[n]) {
+            visited[n] = true;
+            stack.add(n);
+          }
+        }
+        if (y > 0) {
+          final int n = index - w;
+          if (!visited[n] && mask[n]) {
+            visited[n] = true;
+            stack.add(n);
+          }
+        }
+        if (y < h - 1) {
+          final int n = index + w;
+          if (!visited[n] && mask[n]) {
+            visited[n] = true;
+            stack.add(n);
+          }
+        }
+      }
+
+      if (count > bestCount) {
+        bestCount = count;
+        bestMinX = minX;
+        bestMinY = minY;
+        bestMaxX = maxX;
+        bestMaxY = maxY;
+      }
+    }
+
+    if (bestCount == 0) {
+      return null;
+    }
+    return <int>[bestMinX, bestMinY, bestMaxX, bestMaxY, bestCount];
+  }
+
+  /// Median colour inside [region], sampled on a coarse grid. Used to recover
+  /// the paper colour (white or coloured) for colour-aware binarisation.
+  List<int> _medianColorInRegion(img.Image image, ImageRegion region) {
+    final int left = region.left.floor().clamp(0, image.width - 1);
+    final int top = region.top.floor().clamp(0, image.height - 1);
+    final int right = region.right.ceil().clamp(left + 1, image.width);
+    final int bottom = region.bottom.ceil().clamp(top + 1, image.height);
+    final int stepX = math.max(1, (right - left) ~/ 64);
+    final int stepY = math.max(1, (bottom - top) ~/ 64);
+    final List<int> rs = <int>[];
+    final List<int> gs = <int>[];
+    final List<int> bs = <int>[];
+    for (int y = top; y < bottom; y += stepY) {
+      for (int x = left; x < right; x += stepX) {
+        final img.Pixel p = image.getPixel(x, y);
+        rs.add(p.r.toInt());
+        gs.add(p.g.toInt());
+        bs.add(p.b.toInt());
+      }
+    }
+    if (rs.isEmpty) {
+      return <int>[255, 255, 255];
+    }
+    int median(List<int> values) {
+      values.sort();
+      return values[values.length ~/ 2];
+    }
+
+    return <int>[median(rs), median(gs), median(bs)];
+  }
+
+  /// Most common quantized colour in [image], returned as an (r,g,b) triple.
+  /// The sheet is the largest uniform surface, so this recovers its colour.
+  List<int> _modalColor(img.Image image) {
+    final Map<int, int> bins = <int, int>{};
+    final int stepX = math.max(1, image.width ~/ 160);
+    final int stepY = math.max(1, image.height ~/ 160);
+    for (int y = 0; y < image.height; y += stepY) {
+      for (int x = 0; x < image.width; x += stepX) {
+        final img.Pixel p = image.getPixel(x, y);
+        final int key = ((p.r.toInt() >> 4) << 8) |
+            ((p.g.toInt() >> 4) << 4) |
+            (p.b.toInt() >> 4);
+        bins[key] = (bins[key] ?? 0) + 1;
+      }
+    }
+    int bestKey = 0;
+    int bestCount = -1;
+    bins.forEach((int key, int count) {
+      if (count > bestCount) {
+        bestCount = count;
+        bestKey = key;
+      }
+    });
+    // Centre of the 4-bit bin.
+    return <int>[
+      (((bestKey >> 8) & 0xF) << 4) + 8,
+      (((bestKey >> 4) & 0xF) << 4) + 8,
+      ((bestKey & 0xF) << 4) + 8,
+    ];
+  }
+
   /// The brightest grey level whose population is at least 4% of the image.
   ///
   /// A tiny highlight (a window reflection, a specular spot) is ignored, but
@@ -479,12 +916,18 @@ class ImagePreprocessor {
     return -1;
   }
 
-  /// Produces a high-contrast, grayscale copy of an already-prepared image.
+  /// Produces a high-contrast black/white copy of an already-prepared image.
   ///
   /// Used as a second OCR attempt when the first pass reads too little: thermal
   /// receipts fade unevenly, and a locally thresholded image often recovers the
   /// digits that the colour pass lost. This is a standard fallback in document
   /// OCR pipelines and is only paid for when the first attempt looks weak.
+  ///
+  /// The threshold is computed on the **colour distance from the paper**, not on
+  /// luminance. That is what makes red, yellow, and blue receipts work: pure
+  /// blue paper has a luminance of only ~29, so a grayscale threshold would turn
+  /// the whole sheet black and erase the print. Distance-from-paper keeps black
+  /// ink far from *any* paper colour.
   Future<String> prepareBinarized({
     required String preparedPath,
     required String outputPath,
@@ -494,25 +937,56 @@ class ImagePreprocessor {
       return preparedPath;
     }
 
-    final img.Image gray = img.grayscale(decoded);
-    final img.Image binary = img.Image(
-      width: gray.width,
-      height: gray.height,
-      numChannels: 3,
-    );
+    final int w = decoded.width;
+    final int h = decoded.height;
+    final int total = w * h;
+
+    // Estimate the paper colour. When the sheet can be located, sample its
+    // median colour; otherwise fall back to the most common quantized colour
+    // (the sheet is the largest uniform surface in a receipt photo).
+    final _PaperAnalysis? analysis = _analyzeDecoded(decoded);
+    final int paperR;
+    final int paperG;
+    final int paperB;
+    if (analysis?.region != null) {
+      final List<int> sample = _medianColorInRegion(decoded, analysis!.region!);
+      paperR = sample[0];
+      paperG = sample[1];
+      paperB = sample[2];
+    } else {
+      final List<int> sample = _modalColor(decoded);
+      paperR = sample[0];
+      paperG = sample[1];
+      paperB = sample[2];
+    }
+
+    // Ink is anything far from the paper colour, measured with the Chebyshev
+    // (max-channel) distance so a colour cast on any channel is caught.
+    final Uint8List diff = Uint8List(total);
+    for (int y = 0; y < h; y++) {
+      final int rowOffset = y * w;
+      for (int x = 0; x < w; x++) {
+        final img.Pixel p = decoded.getPixel(x, y);
+        diff[rowOffset + x] = math.max(
+          (p.r.toInt() - paperR).abs(),
+          math.max((p.g.toInt() - paperG).abs(), (p.b.toInt() - paperB).abs()),
+        ).clamp(0, 255);
+      }
+    }
+
+    final img.Image binary = img.Image(width: w, height: h, numChannels: 3);
 
     // Adaptive mean threshold over a sliding window keeps faint strokes while
     // removing the background gradient that confuses the recognizer.
     const int window = 31;
-    final int w = gray.width;
-    final int h = gray.height;
 
     // Integral image for O(1) window sums.
     final List<int> integral = List<int>.filled((w + 1) * (h + 1), 0);
     for (int y = 0; y < h; y++) {
       int rowSum = 0;
+      final int rowOffset = y * w;
       for (int x = 0; x < w; x++) {
-        rowSum += gray.getPixel(x, y).r.toInt();
+        rowSum += diff[rowOffset + x];
         integral[(y + 1) * (w + 1) + (x + 1)] =
             integral[y * (w + 1) + (x + 1)] + rowSum;
       }
@@ -526,6 +1000,7 @@ class ImagePreprocessor {
     }
 
     for (int y = 0; y < h; y++) {
+      final int rowOffset = y * w;
       for (int x = 0; x < w; x++) {
         final int x0 = math.max(0, x - window ~/ 2);
         final int y0 = math.max(0, y - window ~/ 2);
@@ -533,9 +1008,9 @@ class ImagePreprocessor {
         final int y1 = math.min(h, y + window ~/ 2 + 1);
         final int count = (x1 - x0) * (y1 - y0);
         final double mean = windowSum(x0, y0, x1, y1) / count;
-        // Slightly below the local mean: printed ink is darker than paper.
-        final int value =
-            gray.getPixel(x, y).r < mean - 8 ? 0 : 255;
+        // Above the local mean: ink differs from the paper more than its
+        // surroundings do.
+        final int value = diff[rowOffset + x] > mean + 10 ? 0 : 255;
         final img.Pixel p = binary.getPixel(x, y);
         p.r = value;
         p.g = value;
@@ -868,6 +1343,12 @@ class ImagePreprocessor {
       working = _normalizeBrightness(working, brightness);
     }
 
+    // Remove impulse noise (salt-and-pepper, dust, print speckle) before
+    // sharpening. Sharpening a noisy image only amplifies the speckles, so the
+    // median despeckle runs first and only when the noise estimate is high.
+    final DenoiseResult denoise = ImageDenoiser.clean(working);
+    working = denoise.image;
+
     // Sharpen when blur is detected so ML Kit has crisper strokes to work with.
     // The unsharp mask is applied before contrast normalisation so the boost
     // does not amplify the sharpening artefacts.
@@ -876,7 +1357,7 @@ class ImagePreprocessor {
       working = _applyUnsharpMask(working);
     }
 
-    final img.Image finalImage = rotated || lowLight || blurry
+    final img.Image finalImage = rotated || lowLight || blurry || denoise.applied
         ? working
         : img.Image.from(working);
 
@@ -898,6 +1379,8 @@ class ImagePreprocessor {
       lowLight: lowLight,
       blurry: blurry,
       rotated: rotated,
+      noiseRatio: denoise.noiseRatioBefore,
+      denoised: denoise.applied,
     );
   }
 
@@ -928,8 +1411,12 @@ class ImagePreprocessor {
 
   /// Variance of the (4-neighbour) Laplacian over a grayscale, downscaled copy.
   double _laplacianVariance(img.Image image) {
+    // Always grayscale a copy: `img.grayscale` mutates in place, and the caller's
+    // colour image must survive for colour-aware paper detection.
     final img.Image gray = img.grayscale(
-      image.width > 600 ? img.copyResize(image, width: 600) : image,
+      image.width > 600
+          ? img.copyResize(image, width: 600)
+          : img.Image.from(image),
     );
     final int w = gray.width;
     final int h = gray.height;
@@ -967,9 +1454,14 @@ class ImagePreprocessor {
   /// This finds larger tilts (hand-held shots, gallery imports) while keeping
   /// the cost manageable — only ~22 variance evaluations total.
   int _estimateSkewDegrees(img.Image image) {
-    final img.Image small = img.copyResize(
-      img.grayscale(image),
-      width: image.width > 400 ? 400 : image.width,
+    // Resize first, then grayscale the *copy*: `img.grayscale` mutates its
+    // argument in place, and graying the caller's image would erase the colour
+    // that paper detection relies on for red/yellow/blue receipts.
+    final img.Image small = img.grayscale(
+      img.copyResize(
+        image,
+        width: image.width > 400 ? 400 : image.width,
+      ),
     );
 
     // Pass 1 — coarse scan ±15° in 3° steps.

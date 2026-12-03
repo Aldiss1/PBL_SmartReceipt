@@ -22,9 +22,10 @@ import '../theme/theme_controller.dart';
 /// were extracted by OCR, then forwards the classified items to the review
 /// screen.
 ///
-/// Classification is performed by the exported model
-/// (`assets/model_kategori_produk.json`) executed by [TfidfNaiveBayesEngine]
-/// through [MLClassifierService]. Items the model is unsure about are flagged
+/// Classification is performed by the exported TFLite model
+/// (`assets/model_kategori_produk.tflite`) with its binary vectorizer contract,
+/// executed by [TfidfNaiveBayesEngine] through [MLClassifierService]. Items the
+/// model is unsure about are flagged
 /// for manual confirmation instead of guessing.
 class CategoryClassificationScreen extends StatefulWidget {
   const CategoryClassificationScreen({super.key, required this.scan});

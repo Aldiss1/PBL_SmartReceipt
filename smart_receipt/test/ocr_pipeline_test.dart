@@ -31,6 +31,42 @@ img.Image _receiptImage({
   return im;
 }
 
+/// Paints a coloured receipt sheet on a neutral grey desk, with black print.
+/// Used to prove red/yellow/blue paper is detected, not just white paper.
+img.Image _coloredReceipt({
+  required int r,
+  required int g,
+  required int b,
+  int width = 1200,
+  int height = 1600,
+}) {
+  final img.Image photo = img.Image(width: width, height: height);
+  img.fill(photo, color: img.ColorRgb8(110, 110, 110));
+  final int sheetW = (width * 0.5).round();
+  final int sheetH = (height * 0.62).round();
+  final int x0 = ((width - sheetW) / 2).round();
+  final int y0 = ((height - sheetH) / 2).round();
+  img.fillRect(
+    photo,
+    x1: x0,
+    y1: y0,
+    x2: x0 + sheetW,
+    y2: y0 + sheetH,
+    color: img.ColorRgb8(r, g, b),
+  );
+  for (int y = y0 + 40; y < y0 + sheetH - 40; y += 34) {
+    img.fillRect(
+      photo,
+      x1: x0 + 30,
+      y1: y,
+      x2: x0 + sheetW - 30 - (y % 60),
+      y2: y + 10,
+      color: img.ColorRgb8(20, 20, 20),
+    );
+  }
+  return photo;
+}
+
 void main() {
   late Directory tmp;
 
@@ -471,6 +507,79 @@ void main() {
         throwsA(isA<ImageQualityException>()),
       );
     });
+  });
+
+  group('Colored receipt detection', () {
+    const Map<String, List<int>> colors = <String, List<int>>{
+      'red': <int>[200, 45, 45],
+      'yellow': <int>[235, 215, 55],
+      'blue': <int>[45, 75, 200],
+    };
+
+    for (final MapEntry<String, List<int>> entry in colors.entries) {
+      test('detects a ${entry.key} receipt and crops to the sheet', () async {
+        final img.Image photo = _coloredReceipt(
+          r: entry.value[0],
+          g: entry.value[1],
+          b: entry.value[2],
+        );
+        final String src = await write(photo, '${entry.key}.jpg');
+        final ImageQualityReport report = await ImagePreprocessor().prepare(
+          sourcePath: src,
+          outputPath: '${tmp.path}/${entry.key}_out.jpg',
+        );
+
+        expect(
+          await ImagePreprocessor().containsReceiptPaper(report.preparedPath),
+          isTrue,
+          reason: '${entry.key} paper must be recognised as a receipt',
+        );
+
+        final ImageRegion? region =
+            await ImagePreprocessor().detectPaperBounds(report.preparedPath);
+        expect(region, isNotNull, reason: '${entry.key} sheet must be located');
+        // The box must sit on the sheet, not on the whole frame/desk.
+        expect(region!.width / report.width, lessThan(0.8));
+        expect(region.height / report.height, lessThan(0.8));
+      });
+
+      test('binarises a ${entry.key} receipt with dark print on light paper',
+          () async {
+        final img.Image photo = _coloredReceipt(
+          r: entry.value[0],
+          g: entry.value[1],
+          b: entry.value[2],
+        );
+        final String src = await write(photo, '${entry.key}_bin_src.jpg');
+        final ImageQualityReport report = await ImagePreprocessor().prepare(
+          sourcePath: src,
+          outputPath: '${tmp.path}/${entry.key}_bin_prep.jpg',
+        );
+        final String binPath = '${tmp.path}/${entry.key}_bin.jpg';
+        await ImagePreprocessor().prepareBinarized(
+          preparedPath: report.preparedPath,
+          outputPath: binPath,
+        );
+
+        final img.Image? binary =
+            img.decodeImage(await File(binPath).readAsBytes());
+        expect(binary, isNotNull);
+
+        // Scan a vertical window across the middle of the sheet: it must
+        // contain both dark print and bright paper.
+        final int column = (binary!.width * 0.5).round();
+        final int middle = (binary.height * 0.5).round();
+        int darkest = 255;
+        int brightest = 0;
+        for (int y = middle - 20; y <= middle + 20; y++) {
+          final int value = binary.getPixel(column, y).r.toInt();
+          if (value < darkest) darkest = value;
+          if (value > brightest) brightest = value;
+        }
+        expect(darkest, lessThan(100), reason: 'black print must survive');
+        expect(brightest, greaterThan(150), reason: 'paper must become white');
+      });
+    }
   });
 
   group('ReceiptClassifier', () {

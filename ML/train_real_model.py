@@ -3,7 +3,7 @@
 Usage:
   python -m pip install -r requirements.txt
   python train_real_model.py --base Dataset_SmartReceipt_Sintetis.csv \
-      --real struk_asli.csv --output model_kategori_produk_real.json
+      --real struk_asli.csv --output model_kategori_produk_real
 
 The optional real CSV must contain receipt_text,kategori. Keep a held-out
 real-test CSV out of --real so its metrics remain an honest final evaluation.
@@ -28,6 +28,8 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics import accuracy_score, classification_report, f1_score
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
+
+from export_tflite import export_model
 
 SEED = 42
 random.seed(SEED)
@@ -103,27 +105,6 @@ def exclude_products(frame: pd.DataFrame, forbidden: set[str]) -> pd.DataFrame:
     return frame
 
 
-def export_model(model: Pipeline, path: Path, threshold: float) -> None:
-    tfidf = model.named_steps["tfidf"]
-    nb = model.named_steps["nb"]
-    payload = {
-        "classes": [str(item) for item in nb.classes_],
-        "analyzer": tfidf.analyzer,
-        "ngram_range": list(tfidf.ngram_range),
-        "sublinear_tf": tfidf.sublinear_tf,
-        "norm": tfidf.norm,
-        "lowercase": tfidf.lowercase,
-        "preprocessing": "flutter_id_v1",
-        "vocabulary": {key: int(value) for key, value in tfidf.vocabulary_.items()},
-        "idf": [round(float(value), 5) for value in tfidf.idf_],
-        "class_log_prior": [round(float(value), 6) for value in nb.class_log_prior_],
-        "feature_log_prob": [[round(float(value), 4) for value in row] for row in nb.feature_log_prob_],
-        "threshold": threshold,
-        "fallback_label": "Perlu Review",
-    }
-    path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", type=Path, required=True)
@@ -131,7 +112,12 @@ def main() -> None:
     parser.add_argument("--real", type=Path, action="append", default=[])
     parser.add_argument("--real-test", type=Path)
     parser.add_argument("--rules", type=Path, default=Path("../smart_receipt/assets/text_normalization_id.json"))
-    parser.add_argument("--output", type=Path, default=Path("model_kategori_produk_real.json"))
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("model_kategori_produk_real"),
+        help="Base path; writes <output>.bin and <output>.tflite (no JSON).",
+    )
     parser.add_argument("--threshold", type=float, default=0.90)
     args = parser.parse_args()
 
@@ -173,9 +159,10 @@ def main() -> None:
     export_catalog = [exclude_products(frame, test_products) for frame in catalog_raw]
     all_training = pd.concat([export_train, *export_catalog], ignore_index=True)
     model.fit(all_training["text"], all_training["kategori"])
-    export_model(model, args.output, args.threshold)
+    export_model(model, args.output, args.threshold, preprocessed=True)
     joblib.dump(model, args.output.with_suffix(".joblib"))
-    print(f"\nExported {args.output} and {args.output.with_suffix('.joblib')}")
+    print(f"\nExported {args.output.with_suffix('.bin')}, "
+          f"{args.output.with_suffix('.tflite')} and {args.output.with_suffix('.joblib')}")
 
 
 if __name__ == "__main__":

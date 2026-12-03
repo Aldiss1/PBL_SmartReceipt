@@ -102,8 +102,10 @@ mesin inferensi Dart yang sesungguhnya (`tfidf_classifier.dart`):
 | `model_kategori_produk_aligned.json` | `flutter_id_v1` | 91,6% | **93,0%** |
 | `model_kategori_produk_v2.json` | `flutter_id_v1` | 54,4% | 56,1% |
 
-**Yang dipakai aplikasi: `model_kategori_produk.json`** (disalin ke
-`smart_receipt/assets/`). Ini model dengan akurasi tertinggi pada data uji.
+**Yang dipakai aplikasi:** model dengan akurasi tertinggi pada data uji, kini
+dikirim sebagai `smart_receipt/assets/model_kategori_produk.tflite` (bobot) dan
+`model_kategori_produk.bin` (kontrak vektorisasi). Berkas `.json` di folder ini
+adalah ekspor lama dan **tidak lagi dikirim ke aplikasi**.
 
 > ⚠️ **Jangan menyalin `model_kategori_produk_v2.json` ke `assets/`.** Model v2
 > dilatih memakai pipeline preprocessing Python, bukan `IndonesianTextPreprocessor`
@@ -122,20 +124,23 @@ angka pada tabel 5.1. Gunakan tabel 5.1 sebagai acuan pemilihan model.
 
 ## 6. Integrasi ke Aplikasi Mobile (On-Device Inference)
 
-Karena aplikasi Flutter (bahasa Dart) tidak dapat menjalankan library Scikit-Learn Python secara langsung di HP, model diekspor ke dalam format JSON:
+Aplikasi Flutter tidak menjalankan Scikit-Learn. Model dikirim dalam dua berkas
+**bukan JSON**:
 
-1. **Ekspor Bobot ke JSON**:
-   Fungsi `export_model()` mengekstrak:
-   * `classes`: Daftar nama kelas kategori.
-   * `vocabulary`: Indeks pemetaan 20.000 n-gram karakter.
-   * `idf`: Nilai bobot Inverse Document Frequency tiap n-gram.
-   * `class_log_prior`: Log probabilitas kemunculan tiap kelas.
-   * `feature_log_prob`: Matriks log likelihood probabilitas fitur per kelas.
-   * `review_margin`: Batas margin keyakinan.
-2. **Eksekusi di Flutter (`tfidf_classifier.dart`)**:
-   * File `assets/model_kategori_produk.json` dimuat sekali ke memori saat startup.
-   * Saat struk discan, kode Dart melakukan vektorisasi TF-IDF dan perkalian matriks Naive Bayes secara native.
-   * Waktu prediksi rata-rata: **< 5 milidetik per item** tanpa koneksi internet.
+1. **`model_kategori_produk.tflite`** — bobot Naive Bayes sebagai satu layer
+   `Dense(15)` tanpa softmax. Keluarannya adalah logit
+   `class_log_prior + feature_log_prob · x`, yaitu skor Naive Bayes yang sama.
+2. **`model_kategori_produk.bin`** — kontrak vektorisasi biner: kelas,
+   vocabulary 20.000 n-gram, IDF, rentang n-gram, dan `review_margin`.
+
+`ML/export_tflite.py` menghasilkan keduanya dari pipeline `.joblib` dan
+memverifikasi paritas TFLite terhadap Scikit-Learn (selisih logit ~5e-5).
+
+Eksekusi di Flutter (`tfidf_classifier.dart`):
+* Di Android/iOS, `tflite_flutter` menjalankan model TFLite.
+* Di desktop dan unit test, bobot yang sama dihitung di Dart murni dari berkas
+  biner, sehingga pengujian tidak butuh native library.
+* Waktu prediksi rata-rata: **< 5 milidetik per item** tanpa koneksi internet.
 
 ---
 
@@ -158,3 +163,16 @@ python train_real_model.py \
 ```bash
 python evaluate_noise.py
 ```
+
+### Mengekspor Model ke TFLite + Biner (tanpa JSON)
+```bash
+python export_tflite.py --model model_kategori_produk.joblib \
+  --output ../smart_receipt/assets/model_kategori_produk
+```
+
+## 8. Revisi (SVM RBF, TFLite, Denoising)
+
+* `ML/revisi/svm_rbf_eval.py` — melatih dan mengevaluasi SVM kernel RBF.
+* `ML/revisi/Laporan_Revisi_PBL_ML.md` / `.docx` — laporan revisi.
+* `smart_receipt/lib/ocr/image_denoiser.dart` — denoising median despeckle
+  (computer vision) sebelum OCR.

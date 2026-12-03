@@ -11,10 +11,11 @@ import 'text_normalizer.dart';
 /// reuse across screens) and exposes a category-id-oriented API plus a
 /// preprocessed-text variant for the classification UI.
 ///
-/// Asset: `assets/model_kategori_produk.json` — the model trained on
-/// `ML/Dataset_SmartReceipt_Sintetis.csv` (6.026 rows, 15 categories). Its
-/// export carries no `preprocessing` marker, so it expects raw OCR text; see
-/// [TfidfNaiveBayesEngine.usesApplicationPreprocessing].
+/// Assets: `assets/model_kategori_produk.tflite` (weights) and
+/// `assets/model_kategori_produk.bin` (vectorizer contract). The model was
+/// trained on `ML/Dataset_SmartReceipt_Sintetis.csv` (6.026 rows, 15
+/// categories). Its export carries no `preprocessing` marker, so it expects raw
+/// OCR text; see [TfidfNaiveBayesEngine.usesApplicationPreprocessing].
 class MLClassifierService {
   MLClassifierService({TfidfNaiveBayesEngine? engine})
     : _engine = engine ?? TfidfNaiveBayesEngine();

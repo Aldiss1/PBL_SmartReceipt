@@ -78,7 +78,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'Review agar model punya data baru untuk dilatih ulang.'
           : 'Tersedia $total koreksi sebagai data training. Proses pelatihan '
               'ulang model dijalankan di luar aplikasi (offline training), '
-              'lalu hasilnya menggantikan assets/model_kategori_produk.json.',
+              'lalu hasilnya menggantikan assets/model_kategori_produk.bin '
+              'dan .tflite.',
     );
   }
 

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -13,22 +14,23 @@ import 'package:smart_receipt/services/model_evaluator.dart';
 /// asset to a measured accuracy floor on the bundled evaluation set so such a
 /// swap fails loudly instead of degrading the app.
 ///
-/// Measured on `assets/model_kategori_produk.json`: accuracy 0.861,
-/// macro-F1 0.863 over 72 samples. The floor is set well below that so ordinary
-/// model retraining has room, but a mismatched export (which scores far lower)
-/// cannot pass.
+/// Measured on the shipped binary model: accuracy 0.861, macro-F1 0.863 over
+/// 72 samples. The floor is set well below that so ordinary model retraining
+/// has room, but a mismatched export (which scores far lower) cannot pass.
 void main() {
-  late String modelJson;
+  late ByteData modelBytes;
   late String datasetJson;
 
   setUpAll(() {
-    modelJson = File('assets/model_kategori_produk.json').readAsStringSync();
+    final Uint8List raw =
+        File('assets/model_kategori_produk.bin').readAsBytesSync();
+    modelBytes = ByteData.sublistView(raw);
     datasetJson = File('assets/eval_dataset_dummy.json').readAsStringSync();
   });
 
   test('shipped model loads and reports its preprocessing contract', () {
     final TfidfNaiveBayesEngine engine = TfidfNaiveBayesEngine();
-    engine.loadFromJsonString(modelJson);
+    engine.loadFromBinary(modelBytes);
 
     expect(engine.classCount, 15);
     expect(engine.reviewMargin, greaterThan(0));
@@ -41,7 +43,7 @@ void main() {
 
   test('shipped model keeps its measured accuracy on the bundled eval set', () {
     final TfidfNaiveBayesEngine engine = TfidfNaiveBayesEngine();
-    engine.loadFromJsonString(modelJson);
+    engine.loadFromBinary(modelBytes);
 
     final List<LabeledSample> samples = ModelEvaluator.parseDataset(
       datasetJson,
@@ -65,7 +67,7 @@ void main() {
 
   test('model maps every class it can predict onto an app category', () {
     final TfidfNaiveBayesEngine engine = TfidfNaiveBayesEngine();
-    engine.loadFromJsonString(modelJson);
+    engine.loadFromBinary(modelBytes);
 
     for (final String label in engine.classes) {
       expect(

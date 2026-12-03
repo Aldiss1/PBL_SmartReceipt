@@ -1,0 +1,16 @@
+Kategori,Presisi,Recall,F1,Support,Benar,Miss (%),Sering tertukar jadi,Jumlah tertukar
+Pakaian & Fashion,0.9535,0.9318,0.9425,44,41,6.82,Rumah Tangga,3
+Transportasi,0.8983,0.8983,0.8983,59,53,10.17,Makanan,4
+Perawatan Diri,0.8545,0.9216,0.8868,51,47,7.84,Bayi & Anak,3
+Lainnya,0.8611,0.8611,0.8611,36,31,13.89,Bayi & Anak,2
+Tagihan & Utilitas,0.7381,1.0,0.8493,31,31,0.0,-,0
+Hewan Peliharaan,0.8919,0.7857,0.8354,42,33,21.43,Kesehatan,4
+Makanan,0.75,0.9123,0.8232,171,156,8.77,Rumah Tangga,7
+Elektronik,0.7619,0.8312,0.795,77,64,16.88,Kesehatan,6
+Hiburan & Hobi,1.0,0.5957,0.7467,47,28,40.43,Tagihan & Utilitas,11
+Bayi & Anak,0.6579,0.8065,0.7246,31,25,19.35,Makanan,4
+Rokok & Tembakau,1.0,0.5652,0.7222,23,13,43.48,Elektronik,4
+Pendidikan & ATK,0.7857,0.55,0.6471,40,22,45.0,Makanan,8
+Rumah Tangga,0.6042,0.4143,0.4915,70,29,58.57,Elektronik,14
+Minuman,0.475,0.475,0.475,40,19,52.5,Makanan,12
+Kesehatan,0.4194,0.4643,0.4407,28,13,53.57,Makanan,6

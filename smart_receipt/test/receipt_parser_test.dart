@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:smart_receipt/ocr/ocr_raw_text.dart';
+import 'package:smart_receipt/ocr/ocr_text_corrector.dart';
 import 'package:smart_receipt/ocr/receipt_parser.dart';
 
 /// Builds an [OcrRawResult] from plain lines, the way ML Kit hands them over.
@@ -508,5 +509,88 @@ void main() {
       ]));
       expect(p.date, isNull);
     });
+  });
+
+  group('ReceiptParser on a real Alfamidi receipt with discounts & OCR typos', () {
+    final ReceiptParser parser = ReceiptParser();
+
+    final List<OcrLine> alfamidiLines = <OcrLine>[
+      const OcrLine(text: 'ALFAMIDI KANPUNG UTAN  2', left: 244, top: 282, right: 654, bottom: 332),
+      const OcrLine(text: 'KAMPUNG UTAN 2[KPUZJ', left: 280, top: 344, right: 636, bottom: 394),
+      const OcrLine(text: 'MR SUPRATHAN RT.O05 R#.  09', left: 191, top: 456, right: 710, bottom: 518),
+      const OcrLine(text: 'KRITIK & SARAN: 1500959,ALFACAREƏMU. CO.  10', left: 106, top: 518, right: 820, bottom: 574),
+      const OcrLine(text: 'WA/SHS :  081110640888', left: 261, top: 581, right: 634, bottom: 633),
+      const OcrLine(text: 'Bon SA12-329-2908VX9Z KASIR : ADITYA A', left: 102, top: 706, right: 820, bottom: 756),
+      const OcrLine(text: 'SOFTIES DSHPESS', left: 100, top: 819, right: 371, bottom: 875),
+      const OcrLine(text: '1 15.900 15.900', left: 495, top: 823, right: 815, bottom: 883),
+      const OcrLine(text: 'Disc.-4,800', left: 96, top: 880, right: 365, bottom: 932),
+      const OcrLine(text: 'SAORI S L.HIHZ3', left: 97, top: 932, right: 371, bottom: 991),
+      const OcrLine(text: '1 3.490', left: 490, top: 944, right: 632, bottom: 1000),
+      const OcrLine(text: '3.400', left: 722, top: 954, right: 810, bottom: 998),
+      const OcrLine(text: 'NAPOLEON HS SIR', left: 101, top: 995, right: 363, bottom: 1046),
+      const OcrLine(text: '1 22.900', left: 494, top: 1004, right: 631, bottom: 1063),
+      const OcrLine(text: '22.900', left: 703, top: 1008, right: 813, bottom: 1067),
+      const OcrLine(text: 'Disc. -5,  900', left: 92, top: 1052, right: 362, bottom: 1110),
+      const OcrLine(text: 'INOFD BGK 335M', left: 92, top: 1107, right: 357, bottom: 1164),
+      const OcrLine(text: '1 19.000', left: 493, top: 1128, right: 629, bottom: 1187),
+      const OcrLine(text: '19, 000', left: 706, top: 1130, right: 809, bottom: 1189),
+      const OcrLine(text: 'Disc.  1.200', left: 92, top: 1172, right: 358, bottom: 1224),
+      const OcrLine(text: 'TOTAL Iter', left: 90, top: 1296, right: 262, bottom: 1342),
+      const OcrLine(text: '61.200', left: 696, top: 1318, right: 807, bottom: 1362),
+      const OcrLine(text: 'TOTAL 0isC.', left: 86, top: 1346, right: 279, bottom: 1411),
+      const OcrLine(text: '11.900', left: 698, top: 1378, right: 804, bottom: 1420),
+      const OcrLine(text: 'Totai BELANJA', left: 92, top: 1406, right: 324, bottom: 1469),
+      const OcrLine(text: '49, 300', left: 694, top: 1436, right: 804, bottom: 1484),
+      const OcrLine(text: 'TUNAI', left: 88, top: 1463, right: 171, bottom: 1503),
+      const OcrLine(text: '100, 000', left: 678, top: 1496, right: 804, bottom: 1540),
+      const OcrLine(text: 'Kerbali an', left: 100, top: 1508, right: 246, bottom: 1567),
+      const OcrLine(text: 'REGULER', left: 87, top: 1558, right: 214, bottom: 1619),
+      const OcrLine(text: '50.700', left: 694, top: 1556, right: 802, bottom: 1602),
+      const OcrLine(text: 'DPP: 54,955 PPN:  6, 045', left: 348, top: 1589, right: 802, bottom: 1670),
+    ];
+
+    OcrRawResult alfamidiRaw() => OcrRawResult(
+          lines: alfamidiLines,
+          fullText: alfamidiLines.map((OcrLine l) => l.text).join('\n'),
+        );
+
+    for (final (String mode, bool useCorrector) in <(String, bool)>[
+      ('raw OCR', false),
+      ('after correctOcrText', true),
+    ]) {
+      test('$mode: extracts only the 4 real items, 11,900 discount, and 49,300 total', () {
+        final OcrRawResult input = useCorrector
+            ? correctOcrText(alfamidiRaw())
+            : alfamidiRaw();
+        final ParsedReceipt p = parser.parse(input);
+
+        expect(p.store, 'Alfamidi');
+        expect(p.items.length, 4);
+        expect(
+          p.items.map((ParsedItem i) => i.name).toList(),
+          <String>[
+            'SOFTIES DSHPESS',
+            'SAORI S L.HIHZ3',
+            'NAPOLEON HS SIR',
+            'INOFD BGK 335M',
+          ],
+        );
+        expect(p.items.map((ParsedItem i) => i.qty).toList(), <int>[1, 1, 1, 1]);
+        expect(
+          p.items.map((ParsedItem i) => i.price).toList(),
+          <int>[15900, 3400, 22900, 19000],
+        );
+        expect(
+          p.items.map((ParsedItem i) => i.subtotal).toList(),
+          <int>[15900, 3400, 22900, 19000],
+        );
+        expect(p.itemsTotal, 61200);
+        expect(p.discountTotal, 11900);
+        expect(p.total, 49300);
+        expect(p.totalFromReceipt, isTrue);
+        expect(p.paymentMethod, 'Tunai');
+        expect(p.warnings, isEmpty);
+      });
+    }
   });
 }

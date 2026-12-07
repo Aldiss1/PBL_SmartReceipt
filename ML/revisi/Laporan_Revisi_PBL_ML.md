@@ -10,7 +10,7 @@
 
 ## Selayang Pandang
 
-Laporan ini merangkum tiga revisi atas hasil UTS sebelumnya. Pertama, noise pada citra struk dikurangi dengan metode computer vision di dalam aplikasi, bukan sekadar dibersihkan pada teks. Kedua, hasil training Naive Bayes tidak lagi disimpan sebagai JSON; artefak yang dikirim ke aplikasi kini berupa model TFLite beserta berkas biner vektorisasi, sehingga format JSON untuk model dihapus. Ketiga, model Support Vector Machine kernel RBF yang sebelumnya belum masuk laporan kini dilatih dan dievaluasi pada data yang sama, lengkap dengan presisi, recall, persen miss, confusion matrix, dan analisis per kategori.
+Laporan ini merangkum tiga revisi atas hasil UTS sebelumnya. Pertama, noise pada citra struk dikurangi dengan metode computer vision di dalam aplikasi, bukan sekadar dibersihkan pada teks. Kedua, hasil training Naive Bayes tidak lagi disimpan sebagai JSON; artefak yang dikirim ke aplikasi kini berupa model TFLite beserta berkas biner vektorisasi, sehingga format JSON untuk model dihapus. Ketiga, model Support Vector Machine kernel RBF yang sebelumnya belum masuk laporan kini dilatih dan dievaluasi pada data yang sama, lengkap dengan presisi, recall, persen miss, confusion matrix, dan analisis per kategori. Selain itu, laporan ini juga membandingkan tiga pendekatan revisi yang dikerjakan paralel oleh anggota tim pada branch `ml/tflite-classifier` (Aldi), `main` (Rijal), dan `raka` (Raka).
 
 Hasil utama: SVM RBF mencapai akurasi 76,58% dengan macro-F1 0,7426, menempati peringkat kedua akurasi tetapi peringkat pertama macro-F1 dan presisi di antara kelima model. Model Naive Bayes tetap dipilih untuk produksi karena paling ringan dan kini berjalan sebagai TFLite di perangkat.
 
@@ -341,12 +341,89 @@ Dari confusion matrix, kategori dengan **kesalahan terbanyak (false negative)** 
 
 Pola yang terbaca dari matriks: Rumah Tangga paling sering jatuh ke Elektronik (14) dan Bayi & Anak (6); Minuman tertukar dengan Makanan (12); Hiburan & Hobi tertukar dengan Tagihan & Utilitas (11). Kesalahan ini bukan karena model gagal belajar, melainkan karena nama item pendek dan kosakata antarkategori memang tumpang tindih.
 
+## Perbandingan Tiga Pendekatan Revisi Tim
+
+Selama tahap revisi pasca-UTS, tiga anggota tim mengeksplorasi pendekatan berbeda secara paralel pada repositori `PBL_SmartReceipt`: **Aldi** (`ml/tflite-classifier`, commit `e0ec469`) menguji penggantian model ke Regresi Logistik (`lr_union`) dengan ekspor TFLite; **Rijal** (`main`, commit `6ecaee2`) membangun pipeline Computer Vision 12 tahap dengan pemuat `.joblib` ke JSON; dan **Raka** (`raka`, commit `449e832`) menambahkan denoising median despeckle terukur, mengekspor Naive Bayes ke TFLite + biner tanpa JSON, serta menyelesaikan evaluasi penuh SVM RBF.
+
+**Gambar 13. Peta perbandingan status pemenuhan revisi tiga branch tim**
+
+![Peta perbandingan tiga branch](figures/fig_branch_matrix.png)
+
+### Ringkasan Teknis Arsitektur
+
+Tabel berikut merangkum pilihan teknis inti dari ketiga branch secara berdampingan agar perbedaan algoritma, format aset, runtime Flutter, dan tahap pengurangan noise mudah dibandingkan.
+
+**Tabel 9. Perbandingan arsitektur dan implementasi tiga branch revisi**
+
+| Aspek | `ml/tflite-classifier` (Aldi) | `main` (Rijal) | `raka` (Raka) |
+|---|---|---|---|
+| **Model Produksi** | Logistic Regression `lr_union` (char+word, 30rb fitur) + *catalog lookup* | Multinomial NB (`char_wb` 2–5, 20rb fitur, `alpha=0,01`) | Multinomial NB (`char_wb` 2–4, 20rb fitur, `alpha=0,03`) |
+| **Format Ekspor** | `.tflite` (`Dense(15, softmax)`, 1,72 MB) + `.json` (4,89 MB) + katalog (0,03 MB) | `.joblib` (5,23 MB) → `.json` (2,87 MB) via `model_loader.py` (belum TFLite) | `.tflite` (`Dense(15)` tanpa softmax, 1,15 MB) + `.bin` `SRNB1` (1,33 MB) |
+| **Bebas JSON & Ukuran** | Belum (**6,64 MB**, 74% JSON) | Belum (**2,87 MB**, 100% JSON) | **Ya, 0 JSON (2,48 MB)** |
+| **Runtime Flutter** | `flutter_litert` (`minSdk 24`), async, `0,079 ms/item` | Pure Dart membaca JSON (tanpa TFLite) | `tflite_flutter` (`minSdk 26`), sinkron `< 5 ms/item` + fallback Dart |
+| **Paritas vs Python** | Beda prob. maks `1,82×10⁻⁷` (0 beda argmax) | Paritas JSON vs `.joblib` 300/300 identik | Beda logit maks `0,000046` (argmax 100% identik) |
+| **Noise Reduction (CV)** | Flattening & parser OCR (tanpa median despeckle) | **Pipeline CV 12 tahap** (shadow, MAD, median, CLAHE, homography, deskew) | **Median despeckle 3×3** outlier-gated (noise turun **87,4%–99,6%**) |
+| **Status SVM RBF** | Laporan saja (`compare_models.py`; SV ≈ 2,0 GB) | Skrip perbandingan saja (`report_comparison.py`; belum deploy) | Analisis lengkap + miss & CM 15 kelas (`svm_rbf_eval.py`) |
+| **Gerbang Review** | Probabilitas softmax ≥ `0,37` | Margin logit NB ≥ `4,0` | Margin logit NB ≥ `4,0` |
+
+### Perbandingan Kinerja Model dan Ukuran Aset
+
+Gambar 14 memperlihatkan dua dimensi utama secara langsung: (a) akurasi dan macro-F1 model produksi vs SVM RBF pada masing-masing branch, serta (b) jejak ukuran aset dan porsi JSON yang masih ikut masuk ke bundel aplikasi.
+
+**Gambar 14. Perbandingan kinerja model (kiri) dan komposisi ukuran aset deploy (kanan)**
+
+![Kinerja dan ukuran aset tiga branch](figures/fig_branch_metrics.png)
+
+**Tabel 10. Rincian metrik evaluasi kuantitatif pada masing-masing branch**
+
+| Branch & Model | Split Uji | Akurasi (15 kls) | Macro-F1 (15 kls) | Akurasi 9 Kls / CORD | Review Gate |
+|---|---|---:|---:|---|---|
+| Aldi — `lr_union` (prod) | Sint. (`n=781`), CORD (`n=182`) | 74,90% | 0,7094 | 77,85% (sint.) · 80,2%–84,1% (CORD) | CORD accepted 90,9%–91,8% (cov. 73%) |
+| Aldi — `lr_char` (pembanding) | Sintetis (`n=781`) | 73,37% | 0,6904 | 77,08% (sintetis) | — |
+| Aldi — SVM RBF (laporan) | Sint. (`n=781`), CORD (`n=182`) | 79,51% | 0,7706 | 81,95% (sint.) · 80,22% (CORD) | Tidak diekspor ke aplikasi |
+| Rijal — NB (prod) | Sint. (`n=781`), CORD (`n=182`) | 72,34% (bersih) / 67,22% (noise) | 0,6833 / 0,6394 | 77,34% (sint.) · 71,43% (CORD) | Accepted 87,3% (bersih), 84,3% (CORD) |
+| Rijal — SVM RBF (laporan) | Seragam (`n=781`) | 77,34% | 0,7459 | — | Latih 17,45 dtk vs NB 0,06 dtk |
+| Raka — NB TFLite (prod) | Held-out UTS (`n=790`) | 74,18% | 0,7063 | — *(belum uji CORD)* | Margin ≥ 4,0; paritas 0,000046 |
+| Raka — SVM RBF (laporan) | Held-out UTS (`n=790`) | 76,58% | 0,7426 | — | Rank 1 F1 & presisi (0,7768), miss 23,42% |
+
+> **Catatan metodologis:** Branch Aldi dan Rijal menggunakan split sintetis `n=781` ditambah uji struk asli CORD `n=182`, sedangkan branch Raka mempertahankan split held-out UTS `n=790` agar konsisten dengan laporan UTS. Karena itu, perbandingan angka dibaca sebagai profil keunggulan arsitektur tiap branch, bukan lomba selisih satu digit pada data uji yang berbeda.
+
+### Profil Singkat Tiap Branch (Kelebihan & Keterbatasan)
+
+**1. Branch `ml/tflite-classifier` (Aldi) — Regresi Logistik + TFLite**
+
+- **Kelebihan:** Akurasi struk belanja nyata (CORD) tertinggi untuk model produksi (`lr_union` 80,22%–84,07% vs NB 71,43%), akurasi item diterima di atas 90%, dan latensi TFLite sangat cepat (`0,079 ms/item`) lewat `flutter_litert`.
+- **Keterbatasan:** Masih menyertakan `model_kategori_linear.json` sebesar 4,89 MB di aset (total 6,64 MB, belum bebas JSON) dan belum memiliki tahap denoising median despeckle khusus.
+
+**2. Branch `main` (Rijal) — Pipeline CV 12 Tahap + Pemuat `.joblib` → JSON**
+
+- **Kelebihan:** Paling matang di sisi praproses gambar dengan 12 tahap terstruktur (`ImagePipelineConfig`: shadow removal, estimasi noise MAD, median 3×3, CLAHE, homography, morfologi, deskew, 13 unit test) serta evaluasi lintas skenario bersih, noise, dan CORD.
+- **Keterbatasan:** Deployment aplikasi masih bergantung pada jembatan `.joblib` → `.json` (belum ekspor TFLite), SVM RBF baru di skrip evaluasi, dan angka ablasi penurunan CER citra nyata belum terisi.
+
+**3. Branch `raka` (Raka) — Denoising Terukur + TFLite Biner Bebas JSON + SVM RBF**
+
+- **Kelebihan:** Paling tuntas memenuhi format deploy tanpa JSON — total aset terkecil (2,48 MB: `.tflite` 1,15 MB + `.bin` 1,33 MB), keluaran logit menjaga margin review 4,0, penurunan noise terbukti kuantitatif (87,4%–99,6%), dan evaluasi SVM RBF lengkap hingga persen miss serta confusion matrix 15 kategori.
+- **Keterbatasan:** Model produksi masih Naive Bayes (belum menguji `lr_union` pada dataset struk asli CORD `n=182`) dan tahap CV belum selengkap 12 tahap pada branch `main`.
+
+### Rekomendasi Integrasi (Merge) Menuju Rilis Final
+
+Ketiga branch tidak saling meniadakan, melainkan **saling melengkapi**. Gambar 15 memperlihatkan jalur penggabungan terbaik agar rilis final mengambil kekuatan utama dari setiap branch sekaligus menutup keterbatasannya.
+
+**Gambar 15. Rekomendasi arsitektur gabungan (merge) dari tiga branch tim**
+
+![Rekomendasi integrasi tiga branch](figures/fig_branch_integration.png)
+
+1. **Ambil praproses citra dari `main` (Rijal) + bukti uji noise dari `raka`:** gunakan pipeline CV 12 tahap dengan saklar ablasi, lalu lengkapi verifikasi penurunan noise & CER.
+2. **Ambil kontrak aset `.bin` + `.tflite` bebas JSON dari `raka`:** pertahankan format biner murni (~2,5 MB) agar aplikasi ringan, offline, tanpa berkas JSON model, dan tetap punya fallback pure-Dart.
+3. **Ambil model `lr_union` + catalog lookup dari `ml/tflite-classifier` (Aldi):** ekspor bobot Regresi Logistik char+word memakai kontrak biner + TFLite tersebut agar akurasi pada struk nyata naik +8 hingga +12 poin dibanding Naive Bayes.
+
 ## Kesimpulan
 
 1. **Noise berkurang di tahap citra.** Median despeckle menurunkan rasio piksel ber-noise dari 2,84% menjadi 0,01% pada citra uji sintetis, tanpa menghapus blok teks. Denoising berjalan di aplikasi sebelum OCR.
 2. **Naive Bayes tidak lagi JSON.** Artefak deploy adalah TFLite (bobot) dan berkas biner (kontrak vektorisasi). Paritas TFLite terhadap scikit-learn 0,000046 pada logit, dan JSON model dihapus dari aset.
 3. **SVM RBF kompetitif.** Akurasi 76,58% dan macro-F1 0,7426, tertinggi di antara kelima model pada macro-F1 dan presisi.
 4. **Titik lemah tetap kategori ambigu.** Rumah Tangga, Minuman, dan Kesehatan masih menjadi sumber miss terbesar; perbaikan berikutnya sebaiknya menambah data nyata dan memperkaya aturan normalisasi untuk ketiga kategori tersebut.
+5. **Tiga branch tim saling melengkapi.** Branch `main` (Rijal) paling lengkap pada pipeline CV 12 tahap namun masih memakai jembatan `.joblib` ke JSON; branch `ml/tflite-classifier` (Aldi) unggul pada akurasi struk nyata lewat Regresi Logistik `lr_union` TFLite namun masih menyimpan JSON vectorizer (6,64 MB); dan branch `raka` paling ringkas dan bersih bebas JSON (2,48 MB `.tflite` + `.bin`) dengan bukti kuantitatif denoising serta evaluasi penuh SVM RBF. Penggabungan ketiganya menjadi jalur integrasi terbaik menuju rilis final.
 
 ## Artefak
 
@@ -362,5 +439,5 @@ Pola yang terbaca dari matriks: Rumah Tangga paling sering jatuh ke Elektronik (
 | `smart_receipt/assets/model_kategori_produk.bin` | Kontrak vektorisasi biner |
 | `smart_receipt/lib/ocr/image_denoiser.dart` | Denoising median despeckle |
 | `smart_receipt/test/image_denoise_test.dart` | Bukti penurunan noise |
-| `make_figures.py` + `figures/` | Seluruh gambar laporan (pipeline, CV, TFLite, evaluasi) |
+| `make_figures.py` + `figures/` | Seluruh gambar laporan (pipeline, CV, TFLite, evaluasi, perbandingan 3 branch) |
 | `build_report.py` | Menyusun laporan MD + DOCX dari hasil eksperimen |

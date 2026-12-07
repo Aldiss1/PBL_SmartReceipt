@@ -67,7 +67,9 @@ def build_markdown() -> str:
         "vektorisasi, sehingga format JSON untuk model dihapus. Ketiga, model Support Vector "
         "Machine kernel RBF yang sebelumnya belum masuk laporan kini dilatih dan dievaluasi pada "
         "data yang sama, lengkap dengan presisi, recall, persen miss, confusion matrix, dan "
-        "analisis per kategori."
+        "analisis per kategori. Selain itu, laporan ini juga membandingkan tiga pendekatan revisi "
+        "yang dikerjakan paralel oleh anggota tim pada branch `ml/tflite-classifier` (Aldi), "
+        "`main` (Rijal), dan `raka` (Raka)."
     )
     add("")
     add(
@@ -535,6 +537,190 @@ def build_markdown() -> str:
     )
     add("")
 
+    add("## Perbandingan Tiga Pendekatan Revisi Tim")
+    add("")
+    add(
+        "Selama tahap revisi pasca-UTS, tiga anggota tim mengeksplorasi pendekatan berbeda secara "
+        "paralel pada repositori `PBL_SmartReceipt`: **Aldi** (`ml/tflite-classifier`, commit `e0ec469`) "
+        "menguji penggantian model ke Regresi Logistik (`lr_union`) dengan ekspor TFLite; "
+        "**Rijal** (`main`, commit `6ecaee2`) membangun pipeline Computer Vision 12 tahap dengan "
+        "pemuat `.joblib` ke JSON; dan **Raka** (`raka`, commit `449e832`) menambahkan denoising "
+        "median despeckle terukur, mengekspor Naive Bayes ke TFLite + biner tanpa JSON, serta "
+        "menyelesaikan evaluasi penuh SVM RBF."
+    )
+    add("")
+    add("**Gambar 13. Peta perbandingan status pemenuhan revisi tiga branch tim**")
+    add("")
+    add("![Peta perbandingan tiga branch](figures/fig_branch_matrix.png)")
+    add("")
+    add("### Ringkasan Teknis Arsitektur")
+    add("")
+    add(
+        "Tabel berikut merangkum pilihan teknis inti dari ketiga branch secara berdampingan agar "
+        "perbedaan algoritma, format aset, runtime Flutter, dan tahap pengurangan noise mudah dibandingkan."
+    )
+    add("")
+    add("**Tabel 9. Perbandingan arsitektur dan implementasi tiga branch revisi**")
+    add("")
+    add("| Aspek | `ml/tflite-classifier` (Aldi) | `main` (Rijal) | `raka` (Raka) |")
+    add("|---|---|---|---|")
+    add(
+        "| **Model Produksi** | Logistic Regression `lr_union` (char+word, 30rb fitur) + *catalog lookup* "
+        "| Multinomial NB (`char_wb` 2–5, 20rb fitur, `alpha=0,01`) "
+        "| Multinomial NB (`char_wb` 2–4, 20rb fitur, `alpha=0,03`) |"
+    )
+    add(
+        "| **Format Ekspor** | `.tflite` (`Dense(15, softmax)`, 1,72 MB) + `.json` (4,89 MB) + katalog (0,03 MB) "
+        "| `.joblib` (5,23 MB) → `.json` (2,87 MB) via `model_loader.py` (belum TFLite) "
+        "| `.tflite` (`Dense(15)` tanpa softmax, 1,15 MB) + `.bin` `SRNB1` (1,33 MB) |"
+    )
+    add(
+        "| **Bebas JSON & Ukuran** | Belum (**6,64 MB**, 74% JSON) | Belum (**2,87 MB**, 100% JSON) | **Ya, 0 JSON (2,48 MB)** |"
+    )
+    add(
+        "| **Runtime Flutter** | `flutter_litert` (`minSdk 24`), async, `0,079 ms/item` "
+        "| Pure Dart membaca JSON (tanpa TFLite) "
+        "| `tflite_flutter` (`minSdk 26`), sinkron `< 5 ms/item` + fallback Dart |"
+    )
+    add(
+        "| **Paritas vs Python** | Beda prob. maks `1,82×10⁻⁷` (0 beda argmax) "
+        "| Paritas JSON vs `.joblib` 300/300 identik "
+        "| Beda logit maks `0,000046` (argmax 100% identik) |"
+    )
+    add(
+        "| **Noise Reduction (CV)** | Flattening & parser OCR (tanpa median despeckle) "
+        "| **Pipeline CV 12 tahap** (shadow, MAD, median, CLAHE, homography, deskew) "
+        "| **Median despeckle 3×3** outlier-gated (noise turun **87,4%–99,6%**) |"
+    )
+    add(
+        "| **Status SVM RBF** | Laporan saja (`compare_models.py`; SV ≈ 2,0 GB) "
+        "| Skrip perbandingan saja (`report_comparison.py`; belum deploy) "
+        "| Analisis lengkap + miss & CM 15 kelas (`svm_rbf_eval.py`) |"
+    )
+    add(
+        "| **Gerbang Review** | Probabilitas softmax ≥ `0,37` | Margin logit NB ≥ `4,0` | Margin logit NB ≥ `4,0` |"
+    )
+    add("")
+    add("### Perbandingan Kinerja Model dan Ukuran Aset")
+    add("")
+    add(
+        "Gambar 14 memperlihatkan dua dimensi utama secara langsung: (a) akurasi dan macro-F1 model "
+        "produksi vs SVM RBF pada masing-masing branch, serta (b) jejak ukuran aset dan porsi JSON "
+        "yang masih ikut masuk ke bundel aplikasi."
+    )
+    add("")
+    add("**Gambar 14. Perbandingan kinerja model (kiri) dan komposisi ukuran aset deploy (kanan)**")
+    add("")
+    add("![Kinerja dan ukuran aset tiga branch](figures/fig_branch_metrics.png)")
+    add("")
+    add("**Tabel 10. Rincian metrik evaluasi kuantitatif pada masing-masing branch**")
+    add("")
+    add("| Branch & Model | Split Uji | Akurasi (15 kls) | Macro-F1 (15 kls) | Akurasi 9 Kls / CORD | Review Gate |")
+    add("|---|---|---:|---:|---|---|")
+    add(
+        "| Aldi — `lr_union` (prod) | Sint. (`n=781`), CORD (`n=182`) | 74,90% | 0,7094 "
+        "| 77,85% (sint.) · 80,2%–84,1% (CORD) | CORD accepted 90,9%–91,8% (cov. 73%) |"
+    )
+    add(
+        "| Aldi — `lr_char` (pembanding) | Sintetis (`n=781`) | 73,37% | 0,6904 | 77,08% (sintetis) | — |"
+    )
+    add(
+        "| Aldi — SVM RBF (laporan) | Sint. (`n=781`), CORD (`n=182`) | 79,51% | 0,7706 "
+        "| 81,95% (sint.) · 80,22% (CORD) | Tidak diekspor ke aplikasi |"
+    )
+    add(
+        "| Rijal — NB (prod) | Sint. (`n=781`), CORD (`n=182`) | 72,34% (bersih) / 67,22% (noise) "
+        "| 0,6833 / 0,6394 | 77,34% (sint.) · 71,43% (CORD) "
+        "| Accepted 87,3% (bersih), 84,3% (CORD) |"
+    )
+    add(
+        "| Rijal — SVM RBF (laporan) | Seragam (`n=781`) | 77,34% | 0,7459 "
+        "| — | Latih 17,45 dtk vs NB 0,06 dtk |"
+    )
+    add(
+        "| Raka — NB TFLite (prod) | Held-out UTS (`n=790`) | 74,18% | 0,7063 "
+        "| — *(belum uji CORD)* | Margin ≥ 4,0; paritas 0,000046 |"
+    )
+    add(
+        f"| Raka — SVM RBF (laporan) | Held-out UTS (`n=790`) | {pct(rbf['Akurasi'])} "
+        f"| {num(rbf['F1-Score (macro)'])} | — | Rank 1 F1 & presisi ({num(rbf['Presisi (macro)'])}), miss {str(round(miss_rate * 100, 2)).replace('.', ',')}% |"
+    )
+    add("")
+    add(
+        "> **Catatan metodologis:** Branch Aldi dan Rijal menggunakan split sintetis `n=781` ditambah "
+        "uji struk asli CORD `n=182`, sedangkan branch Raka mempertahankan split held-out UTS `n=790` "
+        "agar konsisten dengan laporan UTS. Karena itu, perbandingan angka dibaca sebagai profil "
+        "keunggulan arsitektur tiap branch, bukan lomba selisih satu digit pada data uji yang berbeda."
+    )
+    add("")
+    add("### Profil Singkat Tiap Branch (Kelebihan & Keterbatasan)")
+    add("")
+    add("**1. Branch `ml/tflite-classifier` (Aldi) — Regresi Logistik + TFLite**")
+    add("")
+    add(
+        "- **Kelebihan:** Akurasi struk belanja nyata (CORD) tertinggi untuk model produksi "
+        "(`lr_union` 80,22%–84,07% vs NB 71,43%), akurasi item diterima di atas 90%, dan latensi "
+        "TFLite sangat cepat (`0,079 ms/item`) lewat `flutter_litert`."
+    )
+    add(
+        "- **Keterbatasan:** Masih menyertakan `model_kategori_linear.json` sebesar 4,89 MB di aset "
+        "(total 6,64 MB, belum bebas JSON) dan belum memiliki tahap denoising median despeckle khusus."
+    )
+    add("")
+    add("**2. Branch `main` (Rijal) — Pipeline CV 12 Tahap + Pemuat `.joblib` → JSON**")
+    add("")
+    add(
+        "- **Kelebihan:** Paling matang di sisi praproses gambar dengan 12 tahap terstruktur "
+        "(`ImagePipelineConfig`: shadow removal, estimasi noise MAD, median 3×3, CLAHE, homography, "
+        "morfologi, deskew, 13 unit test) serta evaluasi lintas skenario bersih, noise, dan CORD."
+    )
+    add(
+        "- **Keterbatasan:** Deployment aplikasi masih bergantung pada jembatan `.joblib` → `.json` "
+        "(belum ekspor TFLite), SVM RBF baru di skrip evaluasi, dan angka ablasi penurunan CER "
+        "citra nyata belum terisi."
+    )
+    add("")
+    add("**3. Branch `raka` (Raka) — Denoising Terukur + TFLite Biner Bebas JSON + SVM RBF**")
+    add("")
+    add(
+        "- **Kelebihan:** Paling tuntas memenuhi format deploy tanpa JSON — total aset terkecil "
+        "(2,48 MB: `.tflite` 1,15 MB + `.bin` 1,33 MB), keluaran logit menjaga margin review 4,0, "
+        "penurunan noise terbukti kuantitatif (87,4%–99,6%), dan evaluasi SVM RBF lengkap hingga "
+        "persen miss serta confusion matrix 15 kategori."
+    )
+    add(
+        "- **Keterbatasan:** Model produksi masih Naive Bayes (belum menguji `lr_union` pada dataset "
+        "struk asli CORD `n=182`) dan tahap CV belum selengkap 12 tahap pada branch `main`."
+    )
+    add("")
+    add("### Rekomendasi Integrasi (Merge) Menuju Rilis Final")
+    add("")
+    add(
+        "Ketiga branch tidak saling meniadakan, melainkan **saling melengkapi**. Gambar 15 "
+        "memperlihatkan jalur penggabungan terbaik agar rilis final mengambil kekuatan utama dari "
+        "setiap branch sekaligus menutup keterbatasannya."
+    )
+    add("")
+    add("**Gambar 15. Rekomendasi arsitektur gabungan (merge) dari tiga branch tim**")
+    add("")
+    add("![Rekomendasi integrasi tiga branch](figures/fig_branch_integration.png)")
+    add("")
+    add(
+        "1. **Ambil praproses citra dari `main` (Rijal) + bukti uji noise dari `raka`:** gunakan "
+        "pipeline CV 12 tahap dengan saklar ablasi, lalu lengkapi verifikasi penurunan noise & CER."
+    )
+    add(
+        "2. **Ambil kontrak aset `.bin` + `.tflite` bebas JSON dari `raka`:** pertahankan format "
+        "biner murni (~2,5 MB) agar aplikasi ringan, offline, tanpa berkas JSON model, dan tetap "
+        "punya fallback pure-Dart."
+    )
+    add(
+        "3. **Ambil model `lr_union` + catalog lookup dari `ml/tflite-classifier` (Aldi):** ekspor "
+        "bobot Regresi Logistik char+word memakai kontrak biner + TFLite tersebut agar akurasi pada "
+        "struk nyata naik +8 hingga +12 poin dibanding Naive Bayes."
+    )
+    add("")
+
     add("## Kesimpulan")
     add("")
     add(
@@ -556,6 +742,14 @@ def build_markdown() -> str:
         "menjadi sumber miss terbesar; perbaikan berikutnya sebaiknya menambah data nyata dan "
         "memperkaya aturan normalisasi untuk ketiga kategori tersebut."
     )
+    add(
+        "5. **Tiga branch tim saling melengkapi.** Branch `main` (Rijal) paling lengkap pada pipeline "
+        "CV 12 tahap namun masih memakai jembatan `.joblib` ke JSON; branch `ml/tflite-classifier` "
+        "(Aldi) unggul pada akurasi struk nyata lewat Regresi Logistik `lr_union` TFLite namun masih "
+        "menyimpan JSON vectorizer (6,64 MB); dan branch `raka` paling ringkas dan bersih bebas JSON "
+        "(2,48 MB `.tflite` + `.bin`) dengan bukti kuantitatif denoising serta evaluasi penuh SVM RBF. "
+        "Penggabungan ketiganya menjadi jalur integrasi terbaik menuju rilis final."
+    )
     add("")
 
     add("## Artefak")
@@ -572,7 +766,7 @@ def build_markdown() -> str:
     add("| `smart_receipt/assets/model_kategori_produk.bin` | Kontrak vektorisasi biner |")
     add("| `smart_receipt/lib/ocr/image_denoiser.dart` | Denoising median despeckle |")
     add("| `smart_receipt/test/image_denoise_test.dart` | Bukti penurunan noise |")
-    add("| `make_figures.py` + `figures/` | Seluruh gambar laporan (pipeline, CV, TFLite, evaluasi) |")
+    add("| `make_figures.py` + `figures/` | Seluruh gambar laporan (pipeline, CV, TFLite, evaluasi, perbandingan 3 branch) |")
     add("| `build_report.py` | Menyusun laporan MD + DOCX dari hasil eksperimen |")
     add("")
     return "\n".join(lines)
@@ -599,13 +793,69 @@ def _add_inline(paragraph, text: str) -> None:
 
 def markdown_to_docx(markdown: str, path: Path) -> None:
     from docx import Document
+    from docx.enum.table import WD_ALIGN_VERTICAL
     from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
     from docx.shared import Inches, Pt, RGBColor
 
+    def _set_cell_shading(cell, fill_hex: str) -> None:
+        tc_pr = cell._tc.get_or_add_tcPr()
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear")
+        shd.set(qn("w:color"), "auto")
+        shd.set(qn("w:fill"), fill_hex)
+        tc_pr.append(shd)
+
+    def _set_cell_margins(cell, top: int, bottom: int, left: int, right: int) -> None:
+        tc_pr = cell._tc.get_or_add_tcPr()
+        tc_mar = OxmlElement("w:tcMar")
+        for side, val in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
+            node = OxmlElement(f"w:{side}")
+            node.set(qn("w:w"), str(val))
+            node.set(qn("w:type"), "dxa")
+            tc_mar.append(node)
+        tc_pr.append(tc_mar)
+
+    def _set_table_borders(table, color: str = "CBD5E1") -> None:
+        tbl_pr = table._tbl.tblPr
+        borders = OxmlElement("w:tblBorders")
+        for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
+            el = OxmlElement(f"w:{edge}")
+            el.set(qn("w:val"), "single")
+            el.set(qn("w:sz"), "4")
+            el.set(qn("w:space"), "0")
+            el.set(qn("w:color"), color)
+            borders.append(el)
+        tbl_pr.append(borders)
+
     document = Document()
+    for section in document.sections:
+        section.top_margin = Inches(0.8)
+        section.bottom_margin = Inches(0.8)
+        section.left_margin = Inches(0.8)
+        section.right_margin = Inches(0.8)
+
     style = document.styles["Normal"]
     style.font.name = "Calibri"
-    style.font.size = Pt(11)
+    style.font.size = Pt(10.5)
+    style.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
+    style.paragraph_format.line_spacing = 1.15
+    style.paragraph_format.space_after = Pt(5)
+
+    for h_name, color_rgb, size_pt, sb, sa in (
+        ("Title", RGBColor(0x1F, 0x2A, 0x44), 20, 0, 6),
+        ("Heading 1", RGBColor(0x1F, 0x2A, 0x44), 14, 14, 5),
+        ("Heading 3", RGBColor(0x1D, 0x4E, 0xD8), 11.5, 10, 4),
+    ):
+        h_style = document.styles[h_name]
+        h_style.font.name = "Calibri"
+        h_style.font.size = Pt(size_pt)
+        h_style.font.bold = True
+        h_style.font.color.rgb = color_rgb
+        h_style.paragraph_format.space_before = Pt(sb)
+        h_style.paragraph_format.space_after = Pt(sa)
+        h_style.paragraph_format.keep_with_next = True
 
     lines = markdown.splitlines()
     i = 0
@@ -624,6 +874,31 @@ def markdown_to_docx(markdown: str, path: Path) -> None:
             document.add_heading(stripped[4:], level=3)
         elif stripped.startswith("## "):
             document.add_heading(stripped[3:], level=1)
+        elif stripped.startswith("> "):
+            # Styled callout note box (light blue fill + blue left border).
+            paragraph = document.add_paragraph()
+            paragraph.paragraph_format.left_indent = Inches(0.15)
+            paragraph.paragraph_format.right_indent = Inches(0.1)
+            paragraph.paragraph_format.space_before = Pt(4)
+            paragraph.paragraph_format.space_after = Pt(8)
+            _add_inline(paragraph, stripped[2:])
+            for run in paragraph.runs:
+                run.font.size = Pt(9.5)
+                run.font.color.rgb = RGBColor(0x1E, 0x3A, 0x5F)
+            p_pr = paragraph._p.get_or_add_pPr()
+            shd = OxmlElement("w:shd")
+            shd.set(qn("w:val"), "clear")
+            shd.set(qn("w:color"), "auto")
+            shd.set(qn("w:fill"), "EFF6FF")
+            p_pr.append(shd)
+            p_bdr = OxmlElement("w:pBdr")
+            left_bdr = OxmlElement("w:left")
+            left_bdr.set(qn("w:val"), "single")
+            left_bdr.set(qn("w:sz"), "18")
+            left_bdr.set(qn("w:space"), "8")
+            left_bdr.set(qn("w:color"), "2563EB")
+            p_bdr.append(left_bdr)
+            p_pr.append(p_bdr)
         elif stripped.startswith("```"):
             # Fenced code block: render each line monospaced with light shading.
             i += 1
@@ -635,18 +910,19 @@ def markdown_to_docx(markdown: str, path: Path) -> None:
                 paragraph = document.add_paragraph()
                 paragraph.paragraph_format.space_after = Pt(0)
                 paragraph.paragraph_format.space_before = Pt(0)
+                paragraph.paragraph_format.line_spacing = 1.05
                 run = paragraph.add_run(code)
                 run.font.name = "Consolas"
-                run.font.size = Pt(9)
+                run.font.size = Pt(8.8)
                 shading = paragraph._p.get_or_add_pPr()
-                from docx.oxml import OxmlElement
-                from docx.oxml.ns import qn
                 shd = OxmlElement("w:shd")
                 shd.set(qn("w:val"), "clear")
                 shd.set(qn("w:color"), "auto")
                 shd.set(qn("w:fill"), "F1F5F9")
                 shading.append(shd)
-            document.add_paragraph()
+            spacer = document.add_paragraph()
+            spacer.paragraph_format.space_before = Pt(0)
+            spacer.paragraph_format.space_after = Pt(4)
         elif stripped.startswith("|"):
             import re
 
@@ -660,38 +936,64 @@ def markdown_to_docx(markdown: str, path: Path) -> None:
                 i += 1
             i -= 1
             if len(rows) >= 2:
-                from docx.oxml import OxmlElement
-                from docx.oxml.ns import qn
-
                 header = rows[0]
                 body = [r for r in rows[1:] if not all(set(c) <= {"-", ":", " "} for c in r)]
                 table = document.add_table(rows=1, cols=len(header))
                 table.style = "Table Grid"
+                _set_table_borders(table)
+                is_wide = len(header) > 8
+                size = Pt(6) if is_wide else Pt(8.5)
+                pad_v, pad_h = (22, 26) if is_wide else (55, 85)
+
+                # Header row styling: deep navy fill + bold white text + tblHeader
+                hdr_tr_pr = table.rows[0]._tr.get_or_add_trPr()
+                hdr_tr_pr.append(OxmlElement("w:tblHeader"))
                 for idx, text in enumerate(header):
                     cell = table.rows[0].cells[idx]
-                    _add_inline(cell.paragraphs[0], text)
-                    for run in cell.paragraphs[0].runs:
+                    cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+                    _set_cell_shading(cell, "1F2A44")
+                    _set_cell_margins(cell, pad_v, pad_v, pad_h, pad_h)
+                    p = cell.paragraphs[0]
+                    p.paragraph_format.space_before = Pt(0)
+                    p.paragraph_format.space_after = Pt(0)
+                    p.paragraph_format.line_spacing = 1.08
+                    _add_inline(p, text)
+                    for run in p.runs:
                         run.bold = True
-                for row in body:
+                        run.font.size = size
+                        run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+
+                # Body rows: subtle zebra striping + crisp margins
+                for b_idx, row in enumerate(body):
                     cells = table.add_row().cells
+                    is_total = row and row[0].startswith("**Total") or (row and row[0].startswith("**Rata-rata"))
+                    bg_hex = "DBEAFE" if is_total else ("F8FAFC" if b_idx % 2 == 1 else "FFFFFF")
                     for idx, text in enumerate(row[: len(header)]):
-                        _add_inline(cells[idx].paragraphs[0], text)
-                # Keep each row on one page and shrink wide matrices to fit.
-                size = Pt(6) if len(header) > 8 else Pt(9)
+                        cell = cells[idx]
+                        cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
+                        if bg_hex != "FFFFFF":
+                            _set_cell_shading(cell, bg_hex)
+                        _set_cell_margins(cell, pad_v, pad_v, pad_h, pad_h)
+                        p = cell.paragraphs[0]
+                        p.paragraph_format.space_before = Pt(0)
+                        p.paragraph_format.space_after = Pt(0)
+                        p.paragraph_format.line_spacing = 1.08
+                        _add_inline(p, text)
+                        for run in p.runs:
+                            run.font.size = size
+
+                # Keep each row together on one page; chain medium tables so they stay intact.
                 for row_index, table_row in enumerate(table.rows):
                     tr_pr = table_row._tr.get_or_add_trPr()
-                    cant_split = OxmlElement("w:cantSplit")
-                    tr_pr.append(cant_split)
-                    # Chain rows together so the whole table moves to the next
-                    # page instead of splitting mid-table.
+                    tr_pr.append(OxmlElement("w:cantSplit"))
                     if row_index < len(table.rows) - 1:
                         for cell in table_row.cells:
                             for paragraph in cell.paragraphs:
                                 paragraph.paragraph_format.keep_with_next = True
-                    for cell in table_row.cells:
-                        for paragraph in cell.paragraphs:
-                            for run in paragraph.runs:
-                                run.font.size = size
+
+                spacer = document.add_paragraph()
+                spacer.paragraph_format.space_before = Pt(0)
+                spacer.paragraph_format.space_after = Pt(4)
         elif stripped.startswith("!["):
             # Markdown image: ![alt](relative/path.png)
             start = stripped.find("(") + 1
@@ -699,17 +1001,26 @@ def markdown_to_docx(markdown: str, path: Path) -> None:
             rel = stripped[start:end]
             image_path = (HERE / rel).resolve()
             if image_path.exists():
-                document.add_picture(str(image_path), width=Inches(6.3))
-                document.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+                document.add_picture(str(image_path), width=Inches(6.45))
+                p_img = document.paragraphs[-1]
+                p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                p_img.paragraph_format.space_before = Pt(2)
+                p_img.paragraph_format.space_after = Pt(8)
         elif stripped.startswith("- "):
             paragraph = document.add_paragraph(style="List Bullet")
+            paragraph.paragraph_format.space_after = Pt(3)
             _add_inline(paragraph, stripped[2:])
         elif stripped.startswith("**") and stripped.endswith("**") and stripped.count("**") == 2:
             paragraph = document.add_paragraph()
             _add_inline(paragraph, stripped)
             # Figure/table captions must stay on the same page as what follows.
             if stripped.lstrip("*").startswith(("Gambar", "Tabel")):
+                paragraph.paragraph_format.space_before = Pt(6)
+                paragraph.paragraph_format.space_after = Pt(3)
                 paragraph.paragraph_format.keep_with_next = True
+                for run in paragraph.runs:
+                    run.font.size = Pt(9.8)
+                    run.font.color.rgb = RGBColor(0x1F, 0x2A, 0x44)
         else:
             paragraph = document.add_paragraph()
             _add_inline(paragraph, stripped)

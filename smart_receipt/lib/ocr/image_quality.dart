@@ -932,10 +932,19 @@ class ImagePreprocessor {
     required String preparedPath,
     required String outputPath,
   }) async {
-    final img.Image? decoded = await _decode(preparedPath);
-    if (decoded == null) {
+    final img.Image? raw = await _decode(preparedPath);
+    if (raw == null) {
       return preparedPath;
     }
+    // Despeckle first. The binarisation threshold is deliberately sensitive so
+    // faint print survives, which also makes it amplify sensor/JPEG speckle;
+    // a median pass removes that speckle without touching the strokes. The
+    // threshold is lower than the capture-time default (35 vs 60) because JPEG
+    // compression smears a salt pixel into a grey blob that a 60-level gate no
+    // longer recognises as noise, and the trigger is lower because this path is
+    // the last resort and can afford the cleanup.
+    final img.Image decoded =
+        ImageDenoiser.clean(raw, threshold: 35, triggerRatio: 0.001).image;
 
     final int w = decoded.width;
     final int h = decoded.height;
@@ -1023,10 +1032,94 @@ class ImagePreprocessor {
     // glyph. Clearing it keeps the recognizer focused on the receipt.
     _clearBorderConnectedDark(binary);
 
+    // Salt-and-pepper speckle that survived the threshold shows up as tiny
+    // isolated dark blobs. Removing them is what makes the output clean even on
+    // coloured paper, where a single channel drift is enough to trip the
+    // threshold. The test is a small *bounding box*, not just area: a glyph
+    // stroke can also be a few pixels, but it is tall or wide, so it is kept.
+    _removeSmallDarkBlobs(binary);
+
     final File out = File(outputPath);
     out.parent.createSync(recursive: true);
     await out.writeAsBytes(img.encodeJpg(binary, quality: 92));
     return outputPath;
+  }
+
+  /// Removes isolated speckle from a binarised image.
+  ///
+  /// A component is treated as salt when it is small in *both* dimensions
+  /// (`maxBox <= 6`, `area <= 24`). Measured on a binarised coloured receipt,
+  /// JPEG-smeared salt forms 3-6 px clusters (≈960 of them) while real glyph
+  /// strokes are either larger than 10 px or long and thin, so this criterion
+  /// deletes the speckle without eating text — which a pure area threshold does.
+  void _removeSmallDarkBlobs(img.Image binary) {
+    final int w = binary.width;
+    final int h = binary.height;
+    if (w < 3 || h < 3) {
+      return;
+    }
+    const int maxBox = 6;
+    const int maxArea = 24;
+    final int total = w * h;
+    final List<bool> visited = List<bool>.filled(total, false);
+    final List<int> stack = <int>[];
+    final List<int> component = <int>[];
+
+    for (int start = 0; start < total; start++) {
+      if (visited[start] || binary.getPixel(start % w, start ~/ w).r > 127) {
+        continue;
+      }
+      component.clear();
+      stack.clear();
+      visited[start] = true;
+      stack.add(start);
+      int minX = w;
+      int minY = h;
+      int maxX = -1;
+      int maxY = -1;
+
+      while (stack.isNotEmpty) {
+        final int current = stack.removeLast();
+        component.add(current);
+        final int cx = current % w;
+        final int cy = current ~/ w;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+
+        void visit(int nx, int ny) {
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) {
+            return;
+          }
+          final int n = ny * w + nx;
+          if (visited[n] || binary.getPixel(nx, ny).r > 127) {
+            return;
+          }
+          visited[n] = true;
+          stack.add(n);
+        }
+
+        visit(cx - 1, cy);
+        visit(cx + 1, cy);
+        visit(cx, cy - 1);
+        visit(cx, cy + 1);
+      }
+
+      final int boxW = maxX - minX + 1;
+      final int boxH = maxY - minY + 1;
+      final bool isSpeck =
+          component.length <= maxArea && boxW <= maxBox && boxH <= maxBox;
+      if (!isSpeck) {
+        continue; // glyph stroke, keep it
+      }
+      for (final int pixel in component) {
+        final img.Pixel p = binary.getPixel(pixel % w, pixel ~/ w);
+        p.r = 255;
+        p.g = 255;
+        p.b = 255;
+      }
+    }
   }
 
   /// Flood-fills dark pixels that touch the frame border to white.

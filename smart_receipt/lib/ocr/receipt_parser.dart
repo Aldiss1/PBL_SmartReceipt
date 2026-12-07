@@ -165,14 +165,14 @@ class ReceiptParser {
 
   /// Words that mark a line as a total/summary rather than a purchased item.
   static final RegExp _totalWords = RegExp(
-    r'\b(grand\s*total|total\s*bayar|total|jumlah|sub\s*total|subtotal|'
-    r'tagihan|amount\s*due)\b',
+    r'\b(grand\s*tota[li]|tota[li]\s*bayar|tota[li]\s*belanja|tota[li]|jumlah|'
+    r'sub\s*tota[li]|subtotal|tagihan|amount\s*due)\b',
     caseSensitive: false,
   );
 
   /// `SUB TOTAL` must never win over `TOTAL`.
   static final RegExp _subtotalWords = RegExp(
-    r'\b(sub\s*total|subtotal)\b',
+    r'\b(sub\s*tota[li]|subtotal)\b',
     caseSensitive: false,
   );
 
@@ -183,39 +183,40 @@ class ReceiptParser {
   );
 
   static final RegExp _discountWords = RegExp(
-    r'\b(diskon|discount|potongan|voucher|hemat)\b',
+    r'\b(diskon|discount|disc|0isc|potongan|voucher|hemat)\b',
     caseSensitive: false,
   );
 
   /// Savings summaries that restate a discount already counted above, e.g.
   /// `ANDA HEMAT : 1,300`. Counting them would double the discount.
   static final RegExp _savingsSummary = RegExp(
-    r'(anda|total)\s*hemat|harga\s*jual',
+    r'(anda|tota[li])\s*hemat|harga\s*jual',
     caseSensitive: false,
   );
 
   /// Lines that indicate item/unit count rather than monetary total.
-  /// E.g. `TOTAL ITEM : 2`, `TOTAL QTY : 3`, `TOTAL BARANG : 4`.
+  /// E.g. `TOTAL ITEM : 2`, `TOTAL QTY : 3`, `TOTAL BARANG : 4`, `TOTAL Iter`.
   static final RegExp _itemCountWords = RegExp(
-    r'\b(item|items|qty|kuantitas|pcs|barang|kupon|poin|point)\b',
+    r'\b(item|items|itern|iter|iten|qty|kuantitas|pcs|barang|kupon|poin|point)\b',
     caseSensitive: false,
   );
 
   /// Change/kembalian lines that might follow or contain the word 'total'.
   static final RegExp _changeWords = RegExp(
-    r'\b(kembali|kembalian|change|kembaliannya)\b',
+    r'\b(kembali\s*an|kerbali\s*an|kembali|kembalian|kerbali|change|kembaliannya)\b',
     caseSensitive: false,
   );
 
   /// Lines that carry receipt metadata rather than a purchased product.
   static final RegExp _noiseWords = RegExp(
-    r'\b(kembali|kembalian|change|tunai|cash|debit|kredit|qris|gopay|go-?pay|'
-    r'ovo|dana|shopeepay|linkaja|ppn|pajak|tax|diskon|discount|potongan|hemat|'
-    r'voucher|poin|point|saldo|sisa|bayar|pembayaran|total|subtotal|'
-    r'sub\s*total|jumlah|tagihan|grand\s*total|terima\s*kasih|terimakasih|'
-    r'npwp|harga\s*jual|anda\s*hemat|lunas|dikembalikan|dibeli|'
-    r'kasir|npk|struk|nota|invoice|kwitansi|tanggal|jam|waktu|telp|tel|'
-    r'fax|phone|jl\.?|jalan|persero|layanan|konsumen|call|sms|email|www)\b',
+    r'\b(kembali\s*an|kerbali\s*an|kembali|kembalian|kerbali|change|tunai|cash|'
+    r'debit|kredit|qris|gopay|go-?pay|ovo|dana|shopeepay|linkaja|ppn|dpp|pajak|'
+    r'tax|diskon|discount|disc|0isc|potongan|hemat|voucher|poin|point|saldo|'
+    r'sisa|bayar|pembayaran|tota[li]|subtotal|sub\s*tota[li]|jumlah|tagihan|'
+    r'grand\s*tota[li]|terima\s*kasih|terimakasih|npwp|harga\s*jual|'
+    r'anda\s*hemat|lunas|dikembalikan|dibeli|kasir|npk|struk|nota|invoice|'
+    r'kwitansi|tanggal|jam|waktu|telp|tel|fax|phone|jl\.?|jalan|persero|'
+    r'layanan|konsumen|call|sms|email|www)\b',
     caseSensitive: false,
   );
 
@@ -247,8 +248,8 @@ class ReceiptParser {
   /// names in [_knownMerchants] fail.
   static const Map<String, String> _merchantStems = <String, String>{
     'indomar': 'Indomaret',
-    'alfam': 'Alfamart',
     'alfami': 'Alfamidi',
+    'alfam': 'Alfamart',
     'lawson': 'Lawson',
     'circle k': 'Circle K',
     'familymart': 'FamilyMart',
@@ -402,7 +403,17 @@ class ReceiptParser {
     final int discounts = _extractDiscounts(rows);
 
     final List<_ItemDraft> drafts = <_ItemDraft>[];
+    final bool hasVisualOrder = source != 'teks';
     for (final _Row row in rows) {
+      // Once visual rows enter the summary/footer section (TOTAL, TUNAI,
+      // KEMBALIAN, etc.) after items have started, nothing below can be a
+      // purchased product (prevents footer lines like `REGULER 50.700` or
+      // OCR-mangled change labels from leaking into items).
+      if (hasVisualOrder &&
+          drafts.isNotEmpty &&
+          _isFooterBoundary(row.text)) {
+        break;
+      }
       final _ItemDraft? draft = _readItem(row);
       if (draft != null) {
         drafts.add(draft);
@@ -735,11 +746,25 @@ class ReceiptParser {
   // Stage 2 — split a row into name tokens and trailing numbers
   // ---------------------------------------------------------------------------
 
+  /// Splits attached label+discount tokens like `Disc.-4,800` or
+  /// `Diskon:(1,300)` into `["Disc.", "-4,800"]` so discount amounts are not
+  /// lost when OCR omits the separating space.
+  static final RegExp _attachedLabelAmount = RegExp(
+    r'^([A-Za-z]+[.:])(-\d[\d.,]*|\(\d[\d.,]*\))$',
+  );
+
   /// Splits attached quantity-multiplier tokens (`1x`, `2x`, `Ix`, `lx`,
-  /// `1x2.000`, `@2.000`) into separate tokens before amount parsing.
+  /// `1x2.000`, `@2.000`) and glued label+discount tokens (`Disc.-4,800`) into
+  /// separate tokens before amount parsing.
   List<String> _expandMultiplierTokens(List<String> rawTokens) {
     final List<String> out = <String>[];
     for (final String token in rawTokens) {
+      final RegExpMatch? mLabelAmt = _attachedLabelAmount.firstMatch(token);
+      if (mLabelAmt != null) {
+        out.add(mLabelAmt.group(1)!);
+        out.add(mLabelAmt.group(2)!);
+        continue;
+      }
       final RegExpMatch? mSuffix = _attachedQtySuffix.firstMatch(token);
       if (mSuffix != null) {
         final String rawQty = mSuffix.group(1)!;
@@ -989,6 +1014,13 @@ class ReceiptParser {
       if (a > 0 && a <= 999 && a * c == b) {
         out.add(_ItemCandidate(qty: a, unit: c, lineTotal: b));
       }
+      // When qty is 1 and unit/lineTotal differ (e.g. OCR misread one digit:
+      // `1 3.490 3.400`), offer both consistent readings so `_reconcile` can
+      // snap to the one that matches the receipt total.
+      if (a == 1 && b > 0 && c > 0 && b != c) {
+        out.add(_ItemCandidate(qty: 1, unit: c, lineTotal: c));
+        out.add(_ItemCandidate(qty: 1, unit: b, lineTotal: b));
+      }
       // As printed, even if it does not multiply out (line-level discount).
       if (a > 0 && a <= 999 && c > 0) {
         out.add(_ItemCandidate(qty: a, unit: b, lineTotal: c));
@@ -1017,7 +1049,11 @@ class ReceiptParser {
       return _dedupe(out);
     }
 
-    // Single amount: one unit at that price.
+    // Single amount: one unit at that price. Never allow negative prices (those
+    // belong to discounts, never purchased items).
+    if (nums.first <= 0) {
+      return const <_ItemCandidate>[];
+    }
     return <_ItemCandidate>[
       _ItemCandidate(qty: 1, unit: nums.first, lineTotal: nums.first),
     ];
@@ -1076,10 +1112,18 @@ class ReceiptParser {
   // Stage 4 — totals, discounts, payment
   // ---------------------------------------------------------------------------
 
+  bool _isFooterBoundary(String text) {
+    return _totalWords.hasMatch(text) ||
+        _subtotalWords.hasMatch(text) ||
+        _paymentWords.hasMatch(text) ||
+        _changeWords.hasMatch(text);
+  }
+
   /// Finds the printed total.
   ///
   /// Searched from the bottom up, preferring `GRAND TOTAL` and skipping
-  /// `SUB TOTAL`, because receipts print subtotals above the final total.
+  /// `SUB TOTAL`, `TOTAL ITEM`, and `TOTAL DISC`, because receipts print
+  /// subtotals and discount summaries above the final payable total.
   int? _extractTotal(List<_Row> rows) {
     int? best;
     int bestRank = -1;
@@ -1090,6 +1134,7 @@ class ReceiptParser {
       if (!_totalWords.hasMatch(text) ||
           _subtotalWords.hasMatch(text) ||
           _itemCountWords.hasMatch(text) ||
+          _discountWords.hasMatch(text) ||
           _changeWords.hasMatch(text)) {
         continue;
       }
@@ -1116,7 +1161,7 @@ class ReceiptParser {
   }
 
   int _totalRank(String text) {
-    final String t = text.toLowerCase();
+    final String t = text.toLowerCase().replaceAll('totai', 'total');
     if (t.contains('grand')) {
       return 4;
     }
@@ -1138,21 +1183,31 @@ class ReceiptParser {
   }
 
   /// Sum of all discount lines, as a positive number.
+  ///
+  /// Receipts like Alfamidi print both per-item `Disc.` rows and a `Total Disc.`
+  /// summary row. Summing both would double-count, so we track per-item
+  /// discounts and the summary line separately and take the larger of the two
+  /// (recovering the true discount even if one per-item row was blurred).
   int _extractDiscounts(List<_Row> rows) {
-    int total = 0;
+    int perItem = 0;
+    int summary = 0;
     for (int i = 0; i < rows.length; i++) {
       final _Row row = rows[i];
       if (!_discountWords.hasMatch(row.text) ||
-          _totalWords.hasMatch(row.text) ||
           _savingsSummary.hasMatch(row.text)) {
         continue;
       }
       final int? value = _valueForLabel(rows, i);
-      if (value != null) {
-        total += value.abs();
+      if (value == null) {
+        continue;
+      }
+      if (_totalWords.hasMatch(row.text)) {
+        summary = math.max(summary, value.abs());
+      } else {
+        perItem += value.abs();
       }
     }
-    return total;
+    return math.max(perItem, summary);
   }
 
   /// The amount belonging to a label row: the right-most number on the row, or

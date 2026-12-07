@@ -12,7 +12,7 @@ The training artifact stays scikit-learn (``.joblib``). What ships to the app is
 
 Both files are written next to ``--output``. Run from the ``ML`` folder:
 
-    python export_tflite.py --model model_kategori_produk.joblib \
+    python export_tflite.py --model model_kategori_produk.joblib 
         --output ../smart_receipt/assets/model_kategori_produk
 """
 

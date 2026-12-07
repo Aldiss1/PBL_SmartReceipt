@@ -547,6 +547,403 @@ def fig_svm_margin() -> None:
     _save(fig, "fig_svm_margin.png")
 
 
+# ---------------------------------------------------------------------------
+# 13. Visualisasi matriks pemenuhan revisi 3 branch
+# ---------------------------------------------------------------------------
+def fig_branch_matrix() -> None:
+    """Kartu perbandingan visual antar tiga branch tim."""
+    fig, ax = plt.subplots(figsize=(12.6, 7.1))
+    ax.set_xlim(0, 100)
+    ax.set_ylim(-2.8, 74)
+    ax.axis("off")
+
+    ax.text(
+        50, 71.2,
+        "Peta Perbandingan Tiga Pendekatan Revisi Tim (PBL SmartReceipt)",
+        ha="center", va="center", fontsize=13.5, fontweight="bold", color=INK,
+    )
+    ax.text(
+        50, 67.6,
+        "Ringkasan status pemenuhan tiap aspek revisi berdasarkan artefak aktual pada masing-masing branch",
+        ha="center", va="center", fontsize=9, color="#475569",
+    )
+
+    col_x = [1.5, 22.0, 48.2, 74.4]
+    col_w = [19.5, 25.0, 25.0, 24.4]
+    headers = [
+        ("Aspek Revisi", "", "#1e293b", "white"),
+        ("ml/tflite-classifier", "Aldi · commit e0ec469", "#1d4ed8", "white"),
+        ("main", "Rijal · commit 6ecaee2", "#0f766e", "white"),
+        ("raka", "Raka · commit 449e832", "#15803d", "white"),
+    ]
+    hy, hh = 57.5, 7.2
+    for x, w, (title, sub, bg, fg) in zip(col_x, col_w, headers):
+        ax.add_patch(
+            FancyBboxPatch(
+                (x, hy), w, hh,
+                boxstyle="round,pad=0.25,rounding_size=0.9",
+                linewidth=0, facecolor=bg,
+            )
+        )
+        if sub:
+            ax.text(x + w / 2, hy + hh * 0.65, title, ha="center", va="center",
+                    fontsize=9.5, fontweight="bold", color=fg)
+            ax.text(x + w / 2, hy + hh * 0.27, sub, ha="center", va="center",
+                    fontsize=7.6, color="#e2e8f0")
+        else:
+            ax.text(x + w / 2, hy + hh / 2, title, ha="center", va="center",
+                    fontsize=9.8, fontweight="bold", color=fg)
+
+    # Status styles: (pill_bg, pill_fg, card_bg, border)
+    STYLES = {
+        "good": ("#15803d", "white", "#f0fdf4", "#86efac"),
+        "info": ("#1d4ed8", "white", "#eff6ff", "#93c5fd"),
+        "warn": ("#b45309", "white", "#fffbeb", "#fcd34d"),
+        "miss": ("#b91c1c", "white", "#fef2f2", "#fca5a5"),
+    }
+
+    rows = [
+        (
+            "Minimalisir Noise\n(Computer Vision)",
+            ("warn", "PARSIAL", "Flattening & parser OCR\n(tanpa median despeckle)"),
+            ("good", "TERLENGKAP (12 TAHAP)", "Shadow, MAD, median, CLAHE,\nhomography, morfologi, deskew"),
+            ("good", "TERUKUR", "Median despeckle 3×3;\nnoise turun 87,4% – 99,6%"),
+        ),
+        (
+            "Ekspor Model\nke TFLite",
+            ("info", "TFLITE (LR)", "Dense(15, softmax) + flutter_litert\nlatensi 0,079 ms/item"),
+            ("miss", "BELUM TFLITE", "Jembatan .joblib → .json\n(inferensi pure Dart)"),
+            ("good", "TFLITE (NB)", "Dense(15) tanpa softmax +\ntflite_flutter (< 5 ms/item)"),
+        ),
+        (
+            "Bebas JSON\n& Ukuran Aset",
+            ("warn", "MASIH ADA JSON", "Total 6,64 MB (masih bawa\nvectorizer JSON 4,89 MB)"),
+            ("miss", "MASIH JSON", "Total 2,87 MB\n(1 berkas model JSON)"),
+            ("good", "100% BINER (TERKECIL)", "Total 2,48 MB (.tflite 1,15 MB\n+ .bin 1,33 MB; 0 JSON)"),
+        ),
+        (
+            "Model Produksi\n& Fitur",
+            ("good", "REGRESI LOGISTIK", "lr_union (char+word, 30rb fitur)\n+ catalog lookup"),
+            ("info", "NAIVE BAYES", "Multinomial NB (char_wb 2–5,\n20rb fitur, margin 4,0)"),
+            ("info", "NAIVE BAYES", "Multinomial NB (char_wb 2–4,\n20rb fitur, margin 4,0)"),
+        ),
+        (
+            "Evaluasi\nSVM RBF",
+            ("info", "LAPORAN SAJA", "Acc 79,51% · F1 0,7706 (n=781)\n(tak deploy; SV ≈ 2,0 GB)"),
+            ("warn", "SKRIP SAJA", "Acc 77,34% · F1 0,7459 (n=781)\n(belum implementasi ke app)"),
+            ("good", "LENGKAP + ANALISIS", "Acc 76,58% · F1 0,7426 (n=790)\n+ miss & CM 15 kategori"),
+        ),
+        (
+            "Uji Struk Asli\n(CORD, n=182)",
+            ("good", "UNGGUL (80–84%)", "lr_union 80,2%–84,1%\n(accepted > 90%)"),
+            ("info", "SUDAH DIUJI (71,4%)", "NB 71,43% (accepted 84,25%)\n+ skenario noise"),
+            ("warn", "BELUM DIUJI CORD", "Fokus held-out UTS (n=790)\n& uji unit biner/TFLite"),
+        ),
+    ]
+
+    row_h = 8.0
+    gap_y = 1.0
+    top_y = hy - 1.5
+
+    for r_idx, (label, c_aldi, c_rijal, c_raka) in enumerate(rows):
+        y = top_y - (r_idx + 1) * row_h - r_idx * gap_y
+        # Left aspect label box
+        ax.add_patch(
+            FancyBboxPatch(
+                (col_x[0], y), col_w[0], row_h,
+                boxstyle="round,pad=0.2,rounding_size=0.7",
+                linewidth=1.0, edgecolor="#cbd5e1", facecolor="#f8fafc",
+            )
+        )
+        ax.text(
+            col_x[0] + col_w[0] / 2, y + row_h / 2, label,
+            ha="center", va="center", fontsize=8.5, fontweight="bold",
+            color=INK, linespacing=1.25,
+        )
+
+        for c_idx, (status, badge, desc) in enumerate([c_aldi, c_rijal, c_raka], start=1):
+            p_bg, p_fg, c_bg, border = STYLES[status]
+            x, w = col_x[c_idx], col_w[c_idx]
+            ax.add_patch(
+                FancyBboxPatch(
+                    (x, y), w, row_h,
+                    boxstyle="round,pad=0.2,rounding_size=0.7",
+                    linewidth=1.1, edgecolor=border, facecolor=c_bg,
+                )
+            )
+            # Status badge pill
+            pill_w = min(w - 2.2, max(11.0, len(badge) * 0.85 + 2.4))
+            pill_h = 2.25
+            px = x + (w - pill_w) / 2
+            py = y + row_h - pill_h - 0.65
+            ax.add_patch(
+                FancyBboxPatch(
+                    (px, py), pill_w, pill_h,
+                    boxstyle="round,pad=0.1,rounding_size=0.6",
+                    linewidth=0, facecolor=p_bg,
+                )
+            )
+            ax.text(
+                x + w / 2, py + pill_h / 2, badge,
+                ha="center", va="center", fontsize=6.9, fontweight="bold", color=p_fg,
+            )
+            ax.text(
+                x + w / 2, y + 2.55, desc,
+                ha="center", va="center", fontsize=7.2, color="#1e293b", linespacing=1.25,
+            )
+
+    # Legend footer (generous gap below last row, evenly spaced)
+    legend_items = [
+        (10.0, "good", "Tuntas / Unggul"),
+        (30.5, "info", "Tersedia / Baik"),
+        (50.5, "warn", "Sebagian / Perlu Lanjutan"),
+        (76.0, "miss", "Belum Terpenuhi"),
+    ]
+    for lx, st, lbl in legend_items:
+        p_bg, _, _, _ = STYLES[st]
+        ax.add_patch(
+            FancyBboxPatch(
+                (lx, -1.6), 2.2, 1.5,
+                boxstyle="round,pad=0.05,rounding_size=0.4",
+                linewidth=0, facecolor=p_bg,
+            )
+        )
+        ax.text(lx + 3.0, -0.85, lbl, ha="left", va="center", fontsize=8.2, color="#334155")
+
+    _save(fig, "fig_branch_matrix.png")
+
+
+# ---------------------------------------------------------------------------
+# 14. Grafik perbandingan metrik & ukuran aset 3 branch
+# ---------------------------------------------------------------------------
+def fig_branch_metrics() -> None:
+    """Dua panel: (kiri) kinerja model tiap branch, (kanan) ukuran & jenis aset app."""
+    fig, (ax1, ax2) = plt.subplots(
+        1, 2, figsize=(13.2, 5.2), gridspec_kw={"width_ratios": [1.35, 1.0]}
+    )
+
+    # --- Panel Kiri: Akurasi & Macro-F1 (15 kelas) ---
+    labels = [
+        "Aldi\nLR Union\n(prod)",
+        "Aldi\nSVM RBF\n(lap)",
+        "Rijal\nNB\n(prod)",
+        "Rijal\nSVM RBF\n(lap)",
+        "Raka\nNB TFLite\n(prod)",
+        "Raka\nSVM RBF\n(lap)",
+    ]
+    acc = [0.7490, 0.7951, 0.7234, 0.7734, 0.7418, 0.7658]
+    f1 = [0.7094, 0.7706, 0.6833, 0.7459, 0.7063, 0.7426]
+
+    x = np.arange(len(labels))
+    width = 0.36
+    b1 = ax1.bar(x - width / 2, [v * 100 for v in acc], width, label="Akurasi 15 kelas (%)", color=ACCENT, alpha=0.9)
+    b2 = ax1.bar(x + width / 2, [v * 100 for v in f1], width, label="Macro-F1 × 100", color=ACCENT2, alpha=0.88)
+
+    for bar, v in zip(b1, acc):
+        ax1.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.7,
+                 f"{v*100:.1f}%".replace(".", ","), ha="center", va="bottom",
+                 fontsize=7.3, fontweight="bold", color=INK)
+    for bar, v in zip(b2, f1):
+        ax1.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.7,
+                 f"{v:.3f}".replace(".", ","), ha="center", va="bottom",
+                 fontsize=7.0, color="#166534")
+
+    # Group dividers and split annotations
+    for sep in (1.5, 3.5):
+        ax1.axvline(sep, color="#94a3b8", linestyle="--", linewidth=1.0, alpha=0.7)
+    group_notes = [
+        (0.5, "Split n=781 · CORD: 80,2%–84,1%"),
+        (2.5, "Split n=781 · CORD: 71,4%"),
+        (4.5, "Split UTS n=790"),
+    ]
+    for gx, note in group_notes:
+        ax1.text(gx, 86.2, note, ha="center", va="center", fontsize=7.2,
+                 color="#334155",
+                 bbox=dict(boxstyle="round,pad=0.28", facecolor="#f1f5f9", edgecolor="#cbd5e1", lw=0.8))
+
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(labels, fontsize=7.8)
+    ax1.set_ylim(55, 95)
+    ax1.set_ylabel("Skor (% / F1×100)", fontsize=8.8)
+    ax1.set_title("(a) Perbandingan Kinerja Model per Branch*", fontsize=10.5, fontweight="bold", color=INK, pad=10)
+    ax1.legend(loc="upper center", ncol=2, fontsize=7.8, framealpha=0.95, bbox_to_anchor=(0.5, 0.99))
+    ax1.grid(axis="y", alpha=0.25)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    # --- Panel Kanan: Ukuran & Komposisi Aset di smart_receipt/assets/ ---
+    branches = [
+        "Raka\n(raka)",
+        "Rijal\n(main)",
+        "Aldi\n(ml/tflite-classifier)",
+    ]
+    tflite_mb = np.array([1.15, 0.00, 1.72])
+    bin_mb = np.array([1.33, 0.00, 0.00])
+    json_mb = np.array([0.00, 2.87, 4.92])  # Aldi: 4.89 vectorizer + 0.03 katalog
+
+    y = np.arange(len(branches))
+    bar_h = 0.50
+    ax2.barh(y, tflite_mb, height=bar_h, label=".tflite (model biner)", color="#2563eb")
+    ax2.barh(y, bin_mb, left=tflite_mb, height=bar_h, label=".bin (kontrak biner)", color="#16a34a")
+    ax2.barh(y, json_mb, left=tflite_mb + bin_mb, height=bar_h, label=".json (masih JSON)", color="#ea580c", alpha=0.9)
+
+    totals = tflite_mb + bin_mb + json_mb
+    notes = ["2,48 MB\n(0% JSON)", "2,87 MB\n(100% JSON)", "6,64 MB\n(74% JSON)"]
+    for yi, tot, note in zip(y, totals, notes):
+        ax2.text(tot + 0.14, yi, note, ha="left", va="center", fontsize=8.0, fontweight="bold", color=INK)
+
+    # Inside segment labels where wide enough
+    for yi, (tfv, bnv, jsv) in enumerate(zip(tflite_mb, bin_mb, json_mb)):
+        if tfv >= 1.0:
+            ax2.text(tfv / 2, yi, f"{tfv:.2f}".replace(".", ","), ha="center", va="center", fontsize=7.5, color="white", fontweight="bold")
+        if bnv >= 1.0:
+            ax2.text(tfv + bnv / 2, yi, f"{bnv:.2f}".replace(".", ","), ha="center", va="center", fontsize=7.5, color="white", fontweight="bold")
+        if jsv >= 1.2:
+            ax2.text(tfv + bnv + jsv / 2, yi, f"{jsv:.2f}".replace(".", ","), ha="center", va="center", fontsize=7.5, color="white", fontweight="bold")
+
+    ax2.set_yticks(y)
+    ax2.set_yticklabels(branches, fontsize=8.3, fontweight="bold")
+    ax2.set_xlim(0, 8.6)
+    ax2.set_xlabel("Ukuran total aset model di aplikasi (MB)", fontsize=8.8)
+    ax2.set_title("(b) Ukuran & Format Aset Deploy (Lebih Kecil & Bebas JSON Lebih Baik)", fontsize=10.0, fontweight="bold", color=INK, pad=10)
+    ax2.legend(loc="lower right", fontsize=7.8, framealpha=0.95)
+    ax2.grid(axis="x", alpha=0.25)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+
+    fig.text(
+        0.5, -0.02,
+        "*Catatan: Branch Aldi & Rijal dievaluasi pada split sintetis n=781 (+ CORD n=182); branch Raka pada split held-out UTS n=790.",
+        ha="center", fontsize=8.0, style="italic", color="#475569",
+    )
+    fig.tight_layout()
+    _save(fig, "fig_branch_metrics.png")
+
+
+# ---------------------------------------------------------------------------
+# 15. Diagram rekomendasi integrasi (merge) 3 branch
+# ---------------------------------------------------------------------------
+def fig_branch_integration() -> None:
+    """Diagram alur rekomendasi penggabungan kekuatan tiga branch ke rilis final."""
+    fig, ax = plt.subplots(figsize=(12.6, 5.4))
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 52)
+    ax.axis("off")
+
+    ax.text(
+        50, 49.0,
+        "Rekomendasi Arsitektur Gabungan (Merge) dari Tiga Branch Tim",
+        ha="center", va="center", fontsize=13.2, fontweight="bold", color=INK,
+    )
+    ax.text(
+        50, 45.6,
+        "Setiap branch menutup kelemahan branch lain — penggabungan ketiganya menghasilkan rilis yang akurat, bersih, dan ringan",
+        ha="center", va="center", fontsize=8.7, color="#475569",
+    )
+
+    # Top row: 3 source branch cards
+    cards = [
+        (
+            2.5, "#0f766e", "#f0fdfa",
+            "1. Dari Branch main (Rijal)",
+            "Pipeline CV 12 Tahap",
+            "• Shadow removal + estimasi noise MAD\n• Median 3×3, CLAHE, homography\n• Morfologi & deskew + saklar ablasi",
+        ),
+        (
+            35.5, "#15803d", "#f0fdf4",
+            "2. Dari Branch raka (Raka)",
+            "Kontrak Biner + TFLite (0 JSON)",
+            "• Bukti kuantitatif denoise (87–99%)\n• Format .bin + .tflite hanya ~2,5 MB\n• Hapus JSON + fallback pure-Dart",
+        ),
+        (
+            68.5, "#1d4ed8", "#eff6ff",
+            "3. Dari ml/tflite-classifier (Aldi)",
+            "Model lr_union + Katalog",
+            "• Regresi Logistik char+word (30rb fitur)\n• Akurasi struk asli CORD 80%–84%\n• Catalog lookup + accepted > 90%",
+        ),
+    ]
+    cw, ch, cy = 29.0, 18.0, 24.5
+    for x, head_bg, body_bg, title, sub, bullets in cards:
+        ax.add_patch(
+            FancyBboxPatch(
+                (x, cy), cw, ch,
+                boxstyle="round,pad=0.25,rounding_size=1.0",
+                linewidth=1.4, edgecolor=head_bg, facecolor=body_bg,
+            )
+        )
+        ax.add_patch(
+            FancyBboxPatch(
+                (x + 0.35, cy + ch - 4.35), cw - 0.7, 4.0,
+                boxstyle="round,pad=0.15,rounding_size=0.75",
+                linewidth=0, facecolor=head_bg,
+            )
+        )
+        ax.text(x + cw / 2, cy + ch - 2.35, title, ha="center", va="center",
+                fontsize=8.8, fontweight="bold", color="white")
+        ax.text(x + cw / 2, cy + ch - 6.6, sub, ha="center", va="center",
+                fontsize=8.7, fontweight="bold", color=INK)
+        ax.text(x + 1.4, cy + 5.2, bullets, ha="left", va="center",
+                fontsize=7.6, color="#1e293b", linespacing=1.45)
+
+    # Arrows from the 3 cards down to the unified target pipeline
+    arrow_targets = [(17.0, 25.0), (50.0, 50.0), (83.0, 75.0)]
+    for (sx, tx), (_, head_bg, _, _, _, _) in zip(arrow_targets, cards):
+        ax.add_patch(
+            FancyArrowPatch(
+                (sx, cy - 0.5), (tx, 16.8),
+                arrowstyle="-|>", mutation_scale=16, color=head_bg, linewidth=2.0,
+            )
+        )
+
+    # Bottom unified target box
+    ax.add_patch(
+        FancyBboxPatch(
+            (3.0, 2.0), 94.0, 14.0,
+            boxstyle="round,pad=0.3,rounding_size=1.2",
+            linewidth=1.8, edgecolor=INK, facecolor="#f8fafc",
+        )
+    )
+    ax.text(
+        50, 13.7,
+        "ARSITEKTUR GABUNGAN TARGET (RILIS FINAL SMARTRECEIPT)",
+        ha="center", va="center", fontsize=9.2, fontweight="bold", color=INK,
+    )
+
+    steps = [
+        ("Foto Struk", "Kamera / galeri", "#e2e8f0"),
+        ("CV 12 Tahap + Uji Noise", "Rijal + Raka", "#ccfbf1"),
+        ("ML Kit OCR & Parser", "Teks item bersih", "#fef9c3"),
+        ("Vektorisasi .bin + TFLite", "lr_union (Aldi) + biner (Raka)", "#dbeafe"),
+        ("Kategori & Review Gate", "Akurat · ~2,5 MB · 0 JSON", "#dcfce7"),
+    ]
+    sw, sh = 16.4, 7.6
+    sgap = (90.0 - len(steps) * sw) / (len(steps) - 1)
+    for i, (st_title, st_sub, st_col) in enumerate(steps):
+        sx = 5.0 + i * (sw + sgap)
+        sy = 3.6
+        ax.add_patch(
+            FancyBboxPatch(
+                (sx, sy), sw, sh,
+                boxstyle="round,pad=0.2,rounding_size=0.8",
+                linewidth=1.1, edgecolor="#475569", facecolor=st_col,
+            )
+        )
+        ax.text(sx + sw / 2, sy + sh * 0.65, st_title, ha="center", va="center",
+                fontsize=7.6, fontweight="bold", color=INK)
+        ax.text(sx + sw / 2, sy + sh * 0.27, st_sub, ha="center", va="center",
+                fontsize=6.9, color="#334155")
+        if i < len(steps) - 1:
+            ax.add_patch(
+                FancyArrowPatch(
+                    (sx + sw + 0.15, sy + sh / 2),
+                    (sx + sw + sgap - 0.15, sy + sh / 2),
+                    arrowstyle="-|>", mutation_scale=12, color=INK, linewidth=1.4,
+                )
+            )
+
+    _save(fig, "fig_branch_integration.png")
+
+
 def main() -> None:
     print("Membuat gambar:")
     fig_pipeline()
@@ -561,6 +958,9 @@ def main() -> None:
     fig_per_category()
     fig_confusion()
     fig_svm_margin()
+    fig_branch_matrix()
+    fig_branch_metrics()
+    fig_branch_integration()
     print(f"Selesai. Gambar di: {FIG}")
 
 

@@ -56,6 +56,15 @@ void main() {
       test('QR1S → QRIS', () {
         expect(_fix('QR1S  33.900'), contains('QRIS'));
       });
+
+      test('Alfamidi OCR typos: Totai, TOTAL Iter, TOTAL 0isC., Disc.-4,800, Kerbali an', () {
+        expect(_fix('Totai BELANJA'), 'TOTAL BELANJA');
+        expect(_fix('TOTAL Iter'), 'TOTAL ITEM');
+        expect(_fix('TOTAL 0isC.'), 'TOTAL DISC');
+        expect(_fix('Disc.-4,800'), contains('DISC'));
+        expect(_fix('Disc.-4,800'), contains('-4.800'));
+        expect(_fix('Kerbali an'), 'KEMBALIAN');
+      });
     });
 
     // -----------------------------------------------------------------------

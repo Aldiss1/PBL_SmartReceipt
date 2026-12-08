@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,9 +13,10 @@ import 'package:smart_receipt/models/receipt_model.dart' as db;
 import 'package:smart_receipt/screens/review_transaction.dart';
 import 'package:smart_receipt/widgets/app_widgets.dart';
 
-/// Aset dibaca sekali: model 4,9 MB, jadi mendekode ulang per test hanya
+import 'support/model_assets.dart';
+
+/// Aset dibaca sekali: model 1,8 MB, jadi mendekode ulang per test hanya
 /// memperlambat suite.
-late Map<String, dynamic> _model;
 late Map<String, dynamic> _catalog;
 late Map<String, dynamic> _rules;
 
@@ -22,14 +24,8 @@ Map<String, dynamic> _readJson(String path) =>
     jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
 
 /// Memuat classifier dari aset yang dikirim, sama seperti aplikasi saat startup.
-Future<ItemClassifier> _classifier({Map<String, dynamic>? model}) async {
-  final ItemClassifier c = ItemClassifier();
-  await c.loadFromJson(
-    modelJson: model ?? _model,
-    catalogJson: _catalog,
-    rulesJson: _rules,
-  );
-  return c;
+Future<ItemClassifier> _classifier() {
+  return loadShippedClassifier(catalogJson: _catalog, rulesJson: _rules);
 }
 
 /// Classifier yang menghitung berapa kali [classify] dipanggil.
@@ -48,8 +44,9 @@ class _CountingClassifier extends ItemClassifier {
 
 Future<_CountingClassifier> _countingClassifier() async {
   final _CountingClassifier c = _CountingClassifier();
-  await c.loadFromJson(
-    modelJson: _model,
+  await c.loadFromBytes(
+    contractBytes: shippedContractBytes(),
+    tfliteBytes: shippedTfliteBytes(),
     catalogJson: _catalog,
     rulesJson: _rules,
   );
@@ -152,7 +149,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() {
-    _model = _readJson(ItemClassifier.modelAsset);
     _catalog = _readJson(ItemClassifier.catalogAsset);
     _rules = _readJson(ItemClassifier.rulesAsset);
   });
@@ -396,10 +392,12 @@ void main() {
     testWidgets('classifier tidak siap: tanpa saran, tanpa crash, manual jalan', (
       WidgetTester tester,
     ) async {
-      // Model rusak: `isReady` false, persis seperti aset yang hilang/rusak.
-      final Map<String, dynamic> broken = Map<String, dynamic>.of(_model)
-        ..remove('coef');
-      final ItemClassifier c = await _classifier(model: broken);
+      // Kontrak rusak: `isReady` false, persis seperti aset yang hilang/rusak.
+      final ItemClassifier c = await loadShippedClassifier(
+        contractBytes: Uint8List.fromList(<int>[0, 1, 2, 3]),
+        catalogJson: _catalog,
+        rulesJson: _rules,
+      );
       expect(c.isReady, isFalse);
 
       await _openItemSheet(tester, c);

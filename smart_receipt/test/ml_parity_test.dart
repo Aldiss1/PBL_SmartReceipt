@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_receipt/ml/item_classifier.dart';
 
+import 'support/model_assets.dart';
+
 /// Uji paritas Python↔Dart untuk **seluruh orkestrator**, bukan hanya model.
 ///
 /// Fixture `test/fixtures/model_parity_predictions.json` dibangkitkan
@@ -15,7 +17,6 @@ import 'package:smart_receipt/ml/item_classifier.dart';
 /// Setiap kasus memuat `raw`, `source`, `topLabel`, `categoryId`, `confidence`,
 /// dan `needsReview`; kelimanya dibandingkan supaya kesalahan vektorisasi,
 /// pemetaan id, atau gerbang review tidak bisa lolos diam-diam.
-late Map<String, dynamic> _model;
 late Map<String, dynamic> _catalog;
 late Map<String, dynamic> _rules;
 late List<dynamic> _cases;
@@ -27,7 +28,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() {
-    _model = _readJson(ItemClassifier.modelAsset);
     _catalog = _readJson(ItemClassifier.catalogAsset);
     _rules = _readJson(ItemClassifier.rulesAsset);
     final Map<String, dynamic> fixture =
@@ -94,8 +94,9 @@ void main() {
       () async {
     final ItemClassifier classifier = ItemClassifier();
     expect(
-      await classifier.loadFromJson(
-        modelJson: _model,
+      await classifier.loadFromBytes(
+        contractBytes: shippedContractBytes(),
+        tfliteBytes: shippedTfliteBytes(),
         catalogJson: _catalog,
         rulesJson: _rules,
       ),
@@ -110,8 +111,11 @@ void main() {
 
       final double expectedConfidence =
           (expected['confidence'] as num).toDouble();
+      // TFLite berjalan dalam float32, sedangkan fixture dihitung Python dalam
+      // float64. Selisih probabilitas yang wajar ~1e-7; 1e-4 tetap menangkap
+      // kesalahan vektorisasi atau urutan kelas yang nyata.
       final bool sameConfidence =
-          (actual.confidence - expectedConfidence).abs() <= 1e-9;
+          (actual.confidence - expectedConfidence).abs() <= 1e-4;
 
       if (actual.source.name != expected['source'] ||
           actual.topLabel != expected['topLabel'] ||

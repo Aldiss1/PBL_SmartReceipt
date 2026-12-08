@@ -1,9 +1,10 @@
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_receipt/ml/feature_extractor.dart';
+import 'package:smart_receipt/ml/model_contract.dart';
+
+import 'support/model_assets.dart';
 
 /// Model mini yang meniru bentuk artefak asli: dua blok, bobot 1/akar(2),
 /// sehingga gabungan keduanya (masing-masing L2 = 1) juga bernorma 1.
@@ -254,12 +255,9 @@ void main() {
   });
 
   test('konfigurasi aset produksi termuat dan menghasilkan vektor unit', () {
-    final Map<String, dynamic> model = jsonDecode(
-      File('assets/model_kategori_linear.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
-    final FeatureExtractor fx = FeatureExtractor.fromJson(
-      model['blocks'] as Map<String, dynamic>,
-    );
+    final ModelContract contract =
+        ModelContract.fromBytes(shippedContractBytes());
+    final FeatureExtractor fx = contract.features;
     expect(fx.dimension, 30000);
     final SparseVector v = fx.transform('mie instan goreng');
     expect(v.values, isNotEmpty);

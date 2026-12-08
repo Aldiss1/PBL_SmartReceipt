@@ -26,6 +26,13 @@ class LiteRtRunner implements TfliteRunner {
     return LiteRtRunner._(interpreter);
   }
 
+  /// Memuat model dari byte `.tflite` yang sudah dibaca pemanggil.
+  ///
+  /// Dipakai test host dan pemanggil yang menyimpan model di luar aset.
+  static LiteRtRunner fromBuffer(Uint8List bytes) {
+    return LiteRtRunner._(Interpreter.fromBuffer(bytes));
+  }
+
   @override
   Future<Float32List> run(Float32List input) async {
     final List<Tensor> outTensors = _interpreter.getOutputTensors();

@@ -3,6 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_receipt/ml/item_classifier.dart';
+import 'package:smart_receipt/ml/model_contract.dart';
+
+import 'support/model_assets.dart';
 
 /// Dua pengukuran yang **berbeda** dan tidak boleh dipertukarkan:
 ///
@@ -58,7 +61,6 @@ const double _minCordMacroF1 = 0.38;
 /// Anggaran latensi per item (milidetik), diukur pada teks struk realistis.
 const double _maxMeanMillis = 10.0;
 
-late Map<String, dynamic> _model;
 late Map<String, dynamic> _gate;
 late Map<String, dynamic> _cord;
 late ItemClassifier _classifier;
@@ -208,7 +210,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    _model = _readJson(ItemClassifier.modelAsset);
     _gate = _readJson('test/fixtures/review_gate.json');
     _cord = _readJson('test/fixtures/cord_eval.json');
     _samples = <Map<String, dynamic>>[
@@ -223,8 +224,9 @@ void main() {
     ];
 
     _classifier = ItemClassifier();
-    final bool ready = await _classifier.loadFromJson(
-      modelJson: _model,
+    final bool ready = await _classifier.loadFromBytes(
+      contractBytes: shippedContractBytes(),
+      tfliteBytes: shippedTfliteBytes(),
       catalogJson: _readJson(ItemClassifier.catalogAsset),
       rulesJson: _readJson(ItemClassifier.rulesAsset),
     );
@@ -244,10 +246,10 @@ void main() {
 
     final double fixtureThreshold = (_gate['threshold'] as num).toDouble();
     final double modelThreshold =
-        (_model['review_threshold'] as num).toDouble();
+        ModelContract.fromBytes(shippedContractBytes()).reviewThreshold;
     expect(
       fixtureThreshold,
-      closeTo(modelThreshold, 1e-12),
+      closeTo(modelThreshold, 1e-6),
       reason: 'fixture gate memakai ambang $fixtureThreshold tetapi artefak '
           'yang dikirim memakai $modelThreshold; ekspor ulang model tanpa '
           'membangkut ulang fixture akan membuat angka ini menyesatkan',

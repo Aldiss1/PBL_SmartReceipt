@@ -1,13 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_receipt/ml/item_classifier.dart';
+import 'package:smart_receipt/ml/model_contract.dart';
+import 'package:smart_receipt/ml/tflite_classifier.dart';
 import 'package:smart_receipt/models/categories.dart';
 
-/// Aset dibaca sekali dari disk: model 4,9 MB, jadi mendekode ulang di setiap
+import 'support/model_assets.dart';
+
+/// Aset dibaca sekali dari disk: model 1,8 MB, jadi mendekode ulang di setiap
 /// test hanya memperlambat suite tanpa menguji apa pun yang baru.
-late Map<String, dynamic> _model;
 late Map<String, dynamic> _catalog;
 late Map<String, dynamic> _rules;
 
@@ -19,17 +24,15 @@ Map<String, dynamic> _readJson(String path) =>
 /// Parameter yang tidak diisi memakai aset asli; test degradasi mengirim
 /// salinan yang dirusak agar tidak mengubah fixture bersama.
 Future<ItemClassifier> _loaded({
-  Map<String, dynamic>? model,
+  Uint8List? contractBytes,
   Map<String, dynamic>? catalog,
   Map<String, dynamic>? rules,
-}) async {
-  final ItemClassifier classifier = ItemClassifier();
-  await classifier.loadFromJson(
-    modelJson: model ?? _model,
+}) {
+  return loadShippedClassifier(
+    contractBytes: contractBytes,
     catalogJson: catalog ?? _catalog,
     rulesJson: rules ?? _rules,
   );
-  return classifier;
 }
 
 void main() {
@@ -37,7 +40,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() {
-    _model = _readJson(ItemClassifier.modelAsset);
     _catalog = _readJson(ItemClassifier.catalogAsset);
     _rules = _readJson(ItemClassifier.rulesAsset);
   });
@@ -128,22 +130,15 @@ void main() {
       expect(kCategoryIdForName('Pakaian & Fashion'), kFallbackCategoryId);
     });
 
-    test('peta label dibaca dari JSON, bukan tabel yang di-hardcode', () async {
-      // Salinan model dengan satu entri peta diubah. Bila Dart memakai tabel
-      // 15-label yang di-hardcode, 'Pakaian & Fashion' tetap menjadi 8 dan test
-      // ini gagal. Nilai 3 sengaja dipilih agar tidak bisa kebetulan cocok
-      // dengan id asli (8) maupun dengan kCategoryIdForName (9).
-      final Map<String, dynamic> tampered = Map<String, dynamic>.of(_model)
-        ..['label_to_category_id'] = <String, dynamic>{
-          ...(_model['label_to_category_id'] as Map<String, dynamic>),
-          'Pakaian & Fashion': 3,
-        };
-      final ItemClassifier c = await _loaded(model: tampered);
-      final ItemPrediction p = await c.classify('sepatu sneakers');
-
-      expect(p.source, ItemPredictionSource.model);
-      expect(p.topLabel, 'Pakaian & Fashion');
-      expect(p.categoryId, 3);
+    test('peta label dibaca dari kontrak, bukan tabel yang di-hardcode', () {
+      // Kontrak menyimpan peta 15 label sendiri; `kCategoryIdForName` hanya
+      // mengenal 9 kategori aplikasi dan akan memetakan 'Pakaian & Fashion'
+      // ke fallback. Test ini memastikan keduanya memang berbeda, sehingga
+      // pemetaan id di classifier tidak mungkin berasal dari tabel aplikasi.
+      final ModelContract contract =
+          ModelContract.fromBytes(shippedContractBytes());
+      expect(contract.labelToCategoryId['Pakaian & Fashion'], 8);
+      expect(kCategoryIdForName('Pakaian & Fashion'), kFallbackCategoryId);
     });
 
     test('model ragu: prediksi dipakai tetapi needsReview true', () async {
@@ -181,15 +176,12 @@ void main() {
   group('degradasi per komponen', () {
     test('model rusak: isReady false, classify fallback, tidak melempar',
         () async {
-      final Map<String, dynamic> broken = Map<String, dynamic>.of(_model)
-        ..remove('coef');
-      final ItemClassifier c = await _loaded(model: broken);
+      final Uint8List broken = Uint8List.fromList(<int>[0, 1, 2, 3]);
+      final ItemClassifier c = await _loaded(contractBytes: broken);
 
       expect(c.isReady, isFalse);
       final ItemPrediction p = await c.classify('mie instan goreng');
       expect(p.source, ItemPredictionSource.fallback);
-      // `fallback_label` dibaca sebelum bagian numerik artefak, jadi nilainya
-      // tetap terpakai walau model gagal di-parse.
       expect(p.topLabel, 'Perlu Review');
       expect(p.categoryId, kFallbackCategoryId);
       expect(p.needsReview, isTrue);
@@ -254,21 +246,53 @@ void main() {
     });
   });
 
-  group('paritas TFLite vs LinearClassifier (jalur JSON)', () {
-    test('argmax TFLite = argmax JSON pada 300 sampel eval', () async {
-      // Fixture dibangkitkan ML/make_fixtures.py dari aset yang dikirim.
+  group('paritas TFLite vs replay JSON', () {
+    test('probabilitas TFLite cocok dengan fixture pada 300 sampel', () async {
+      // Fixture dibangkitkan ML/make_fixtures.py dari aset yang dikirim:
+      // `sparse_indices`/`sparse_values` adalah vektor fitur global dan
+      // `expected` adalah probabilitas replay JSON untuk kasus yang sama.
       final Map<String, dynamic> fixture = _readJson(
         'test/fixtures/tflite_parity.json',
       );
       final List<dynamic> cases = fixture['cases'] as List<dynamic>;
       expect(cases.length, greaterThanOrEqualTo(300));
 
-      // Di test host tanpa native libs, `TfliteClassifier` tidak bisa memuat
-      // `.tflite` nyata — paritas diuji di Python (export_tflite.py --verify).
-      // Di sini kita hanya memastikan fixture cukup dan LinearClassifier siap.
-      final ItemClassifier c = await _loaded();
-      final ItemPrediction p = await c.classify(cases.first['raw'] as String);
-      expect(p.confidence, greaterThan(0.0));
+      final int dimension =
+          ModelContract.fromBytes(shippedContractBytes()).dimension;
+      final LiteRtRunner runner = LiteRtRunner.fromBuffer(shippedTfliteBytes());
+      double worst = 0;
+      int argmaxMismatch = 0;
+      try {
+        for (final dynamic entry in cases) {
+          final Map<String, dynamic> sample = entry as Map<String, dynamic>;
+          final Float32List dense = Float32List(dimension);
+          final List<num> indices =
+              (sample['sparse_indices'] as List<dynamic>).cast<num>();
+          final List<num> values =
+              (sample['sparse_values'] as List<dynamic>).cast<num>();
+          for (int i = 0; i < indices.length; i++) {
+            dense[indices[i].toInt()] = values[i].toDouble();
+          }
+          final Float32List actual = await runner.run(dense);
+          final List<num> expected =
+              (sample['expected'] as List<dynamic>).cast<num>();
+          for (int i = 0; i < expected.length; i++) {
+            worst = math.max(worst, (actual[i] - expected[i]).abs());
+          }
+          int topActual = 0;
+          int topExpected = 0;
+          for (int i = 1; i < expected.length; i++) {
+            if (actual[i] > actual[topActual]) topActual = i;
+            if (expected[i] > expected[topExpected]) topExpected = i;
+          }
+          if (topActual != topExpected) argmaxMismatch++;
+        }
+      } finally {
+        runner.close();
+      }
+
+      expect(worst, lessThanOrEqualTo(1e-4));
+      expect(argmaxMismatch, 0);
     });
   });
 }

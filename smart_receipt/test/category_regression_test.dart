@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_receipt/ml/item_classifier.dart';
 import 'package:smart_receipt/models/categories.dart';
 
+import 'support/model_assets.dart';
+
 /// Regresi kategori untuk item yang benar-benar muncul di struk Indonesia.
 ///
 /// Setiap baris di sini adalah kategori yang **tidak ambigu** menurut
@@ -66,16 +68,8 @@ const List<_Case> _cases = <_Case>[
 ];
 
 Future<ItemClassifier> _loaded() async {
-  final ItemClassifier classifier = ItemClassifier();
-  final bool ready = await classifier.loadFromJson(
-    modelJson: jsonDecode(File(ItemClassifier.modelAsset).readAsStringSync())
-        as Map<String, dynamic>,
-    catalogJson: jsonDecode(File(ItemClassifier.catalogAsset).readAsStringSync())
-        as Map<String, dynamic>,
-    rulesJson: jsonDecode(File(ItemClassifier.rulesAsset).readAsStringSync())
-        as Map<String, dynamic>,
-  );
-  expect(ready, isTrue, reason: 'artefak model harus termuat');
+  final ItemClassifier classifier = await loadShippedClassifier();
+  expect(classifier.isReady, isTrue, reason: 'artefak model harus termuat');
   return classifier;
 }
 

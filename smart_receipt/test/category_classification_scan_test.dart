@@ -1,5 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,20 +9,10 @@ import 'package:smart_receipt/ocr/ocr_service.dart';
 import 'package:smart_receipt/ocr/receipt_parser.dart';
 import 'package:smart_receipt/screens/category_classification.dart';
 
+import 'support/model_assets.dart';
+
 /// Classifier yang dimuat dari artefak asli, sama seperti `main.dart`.
-Future<ItemClassifier> _loaded() async {
-  final ItemClassifier c = ItemClassifier();
-  await c.loadFromJson(
-    modelJson: jsonDecode(File('assets/model_kategori_linear.json').readAsStringSync())
-        as Map<String, dynamic>,
-    catalogJson: jsonDecode(File('assets/katalog_produk.json').readAsStringSync())
-        as Map<String, dynamic>,
-    rulesJson: jsonDecode(
-            File('assets/text_normalization_id.json').readAsStringSync())
-        as Map<String, dynamic>,
-  );
-  return c;
-}
+Future<ItemClassifier> _loaded() => loadShippedClassifier();
 
 List<ParsedItem> _items(List<String> names) => <ParsedItem>[
       for (final String n in names) ParsedItem(name: n, qty: 1, price: 10000),

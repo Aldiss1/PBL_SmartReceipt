@@ -56,6 +56,23 @@ void main() {
       test('QR1S → QRIS', () {
         expect(_fix('QR1S  33.900'), contains('QRIS'));
       });
+
+      test('0isC → DISC (port raka)', () {
+        expect(_fix('TOTAL 0isC.'), contains('DISC'));
+        expect(_fix('TOTAL 0isC.'), isNot(contains('0isC')));
+      });
+
+      test('KEMBALI AN → KEMBALIAN (port raka)', () {
+        expect(_fix('KEMBALI AN 5.000'), contains('KEMBALIAN'));
+      });
+
+      test('TOTAL Iter → TOTAL ITEM (port raka)', () {
+        expect(_fix('TOTAL Iter 2'), contains('TOTAL ITEM'));
+      });
+
+      test('nominal bertanda minus tetap terbaca (port raka)', () {
+        expect(_fix('Disc.-4,800'), contains('DISC'));
+      });
     });
 
     // -----------------------------------------------------------------------

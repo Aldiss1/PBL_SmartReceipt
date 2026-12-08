@@ -98,20 +98,38 @@ String _correctLine(String line) {
 /// entry covers several OCR variants (`T0TAL`, `T0TAl`, `T0lAL`, …).
 final List<_KeywordFix> _keywordFixes = <_KeywordFix>[
   // Longer patterns first so they are not partially consumed by shorter ones.
-  _KeywordFix(RegExp(r'\bGRAND\s*T[O0]TAL\b', caseSensitive: false), 'GRAND TOTAL'),
+  _KeywordFix(RegExp(r'\bGRAND\s*T[O0]TA[LI1i]\b', caseSensitive: false), 'GRAND TOTAL'),
   // `SUB TOTAL` is often split by the recognizer into `Sub Tota l`, so the
   // spaces are allowed between every letter of the last word.
   _KeywordFix(RegExp(r'\bSUB\s*T[O0]T\s*A\s*L\b', caseSensitive: false), 'SUB TOTAL'),
   // `TOTAL` loses its final letter to the period on faded receipts: `TOTA.`
   _KeywordFix(RegExp(r'\bT[O0]TA\b', caseSensitive: false), 'TOTAL'),
+  // `TOTAL ITEM` whose last word is mangled (`Iter`, `Itern`, `Iten`); the
+  // longer pattern must come before the bare `TOTAL` fix.
+  _KeywordFix(
+    RegExp(r'\bT[O0]TA[LI1i]\s+[I1l]te(?:m|rn|r|n)\b', caseSensitive: false),
+    'TOTAL ITEM',
+  ),
   // `PB1` (pajak restoran) is printed tight, but OCR separates the digits.
   _KeywordFix(RegExp(r'\bPB\s*1\b', caseSensitive: false), 'PB1'),
-  _KeywordFix(RegExp(r'\bSUBT[O0]TAL\b', caseSensitive: false), 'SUBTOTAL'),
-  _KeywordFix(RegExp(r'\bSUB\s*T[O0]TAL\b', caseSensitive: false), 'SUB TOTAL'),
-  _KeywordFix(RegExp(r'\bT[O0]TAL\b', caseSensitive: false), 'TOTAL'),
+  _KeywordFix(RegExp(r'\bSUBT[O0]TA[LI1i]\b', caseSensitive: false), 'SUBTOTAL'),
+  _KeywordFix(RegExp(r'\bSUB\s*T[O0]TA[LI1i]\b', caseSensitive: false), 'SUB TOTAL'),
+  _KeywordFix(RegExp(r'\bT[O0]TA[LI1i]\b', caseSensitive: false), 'TOTAL'),
   _KeywordFix(RegExp(r'\bTUNA[lI1]\b', caseSensitive: false), 'TUNAI'),
-  _KeywordFix(RegExp(r'\bKEMBAL[lI1]\b', caseSensitive: false), 'KEMBALI'),
+  // `KEMBALIAN` split by the recognizer (`KEMBALI AN`) and `M` misread as `R`.
+  // The split form must be fixed before the bare `KEMBALI` one.
+  _KeywordFix(
+    RegExp(r'\bKE(?:M|R)[B8]A[LI1i]{2}\s*AN\b', caseSensitive: false),
+    'KEMBALIAN',
+  ),
+  _KeywordFix(RegExp(r'\bKE(?:M|R)[B8]A[LI1i]{2}\b', caseSensitive: false), 'KEMBALI'),
   _KeywordFix(RegExp(r'\bD[lI1]SK[O0]N\b', caseSensitive: false), 'DISKON'),
+  // `DISC` whose I is misread as 0/1 or O misread as 0 (`0isC`, `DlSC`).
+  // Trailing space keeps the amount that follows separated.
+  _KeywordFix(
+    RegExp(r'\b[D0O][lI1i]SC\.?(?=\s|$|[-+(]|\d)', caseSensitive: false),
+    'DISC ',
+  ),
   _KeywordFix(RegExp(r'\bJUMLAH\b', caseSensitive: false), 'JUMLAH'),
   _KeywordFix(RegExp(r'\bPEMBAYARAN\b', caseSensitive: false), 'PEMBAYARAN'),
   _KeywordFix(RegExp(r'\bBELANJA\b', caseSensitive: false), 'BELANJA'),
@@ -227,6 +245,9 @@ bool _looksLikeAmount(String token) {
   String t = token
       .replaceAll(RegExp(r'^[Rr][Pp]\.?\s*'), '')
       .replaceAll(RegExp(r'^[(]'), '')
+      // Discount amounts arrive glued to their label with a minus sign
+      // (`Disc.-4,800`), so a leading `-` is part of the amount.
+      .replaceAll(RegExp(r'^[-]'), '')
       .replaceAll(RegExp(r'[),;:]+$'), '');
 
   if (t.isEmpty) {
@@ -455,19 +476,29 @@ String _lettersToDigits(String input) {
 }
 
 String _fixAmountToken(String token) {
-  // Strip leading Rp prefix and surrounding punctuation before checking.
+  // Strip leading Rp prefix, minus sign, and surrounding punctuation before
+  // checking. A leading `-` marks a discount amount and must survive.
   final bool hasRp = RegExp(r'^[Rr][Pp]\.?\s*').hasMatch(token);
-  String inner = token
-      .replaceAll(RegExp(r'^[Rr][Pp]\.?\s*'), '')
-      .replaceAll(RegExp(r'^[(]'), '')
-      .replaceAll(RegExp(r'[)]+$'), '');
+  String inner = token.replaceAll(RegExp(r'^[Rr][Pp]\.?\s*'), '');
+  final bool hasParen = inner.startsWith('(') && inner.endsWith(')');
+  if (hasParen) {
+    inner = inner.substring(1, inner.length - 1);
+  }
+  final bool hasMinus = inner.startsWith('-');
+  if (hasMinus) {
+    inner = inner.substring(1);
+  }
+  inner = inner.replaceAll(RegExp(r'[)]+$'), '');
 
   // If the inner part has no digit at all, it is not an amount — skip.
   if (!RegExp(r'\d').hasMatch(inner)) {
     return token;
   }
 
-  final String result = _normalizeThousandsSep(_lettersToDigits(inner));
+  String result = _normalizeThousandsSep(_lettersToDigits(inner));
+  if (hasMinus) {
+    result = '-$result';
+  }
 
   if (hasRp) {
     return 'Rp $result';

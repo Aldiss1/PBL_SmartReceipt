@@ -209,14 +209,16 @@ class ReceiptParser {
 
   /// Words that mark a line as a total/summary rather than a purchased item.
   static final RegExp _totalWords = RegExp(
-    r'\b(grand\s*total|total\s*bayar|total|jumlah|sub\s*total|subtotal|'
+    r'\b(grand\s*t[o0]ta[li]|t[o0]ta[li]\s*bayar|t[o0]ta[li]\s*belanja|'
+    r't[o0]ta[li]|jumlah|'
+    r'sub\s*t[o0]ta[li]|subtotal|'
     r'tagihan|amount\s*due)\b',
     caseSensitive: false,
   );
 
   /// `SUB TOTAL` must never win over `TOTAL`.
   static final RegExp _subtotalWords = RegExp(
-    r'\b(sub\s*total|subtotal|sub\s*t[o0]t\s*a\s*l)\b',
+    r'\b(sub\s*t[o0]ta[li]|subtotal|sub\s*t[o0]t\s*a\s*l)\b',
     caseSensitive: false,
   );
 
@@ -256,20 +258,20 @@ class ReceiptParser {
   /// Savings summaries that restate a discount already counted above, e.g.
   /// `ANDA HEMAT : 1,300`. Counting them would double the discount.
   static final RegExp _savingsSummary = RegExp(
-    r'(anda|total)\s*hemat|harga\s*jual',
+    r'(anda|t[o0]ta[li])\s*hemat|harga\s*jual',
     caseSensitive: false,
   );
 
   /// Lines that indicate item/unit count rather than monetary total.
   /// E.g. `TOTAL ITEM : 2`, `TOTAL QTY : 3`, `TOTAL BARANG : 4`.
   static final RegExp _itemCountWords = RegExp(
-    r'\b(item|items|qty|kuantitas|pcs|barang|kupon|poin|point)\b',
+    r'\b(item|items|itern|iter|iten|qty|kuantitas|pcs|barang|kupon|poin|point)\b',
     caseSensitive: false,
   );
 
   /// Change/kembalian lines that might follow or contain the word 'total'.
   static final RegExp _changeWords = RegExp(
-    r'\b(kembali|kembalian|change|kembaliannya)\b',
+    r'\b(kembali\s*an|kerbali\s*an|kembali|kembalian|kerbali|change|kembaliannya)\b',
     caseSensitive: false,
   );
 
@@ -289,10 +291,11 @@ class ReceiptParser {
   /// also reject products that merely contain the word, such as
   /// `SABUN LIFEBUOY TOTAL CARE`.
   static final RegExp _noiseWords = RegExp(
-    r'\b(kembali|kembalian|change|tunai|cash|tendered|tender|debit|kredit|kartu|'
+    r'\b(kembali\s*an|kerbali\s*an|kembali|kembalian|kerbali|change|tunai|cash|'
+    r'tendered|tender|debit|kredit|kartu|'
     r'qris|gopay|go-?pay|'
     r'ovo|dana|shopeepay|linkaja|bca|mandiri|bri|bni|cimb|permata|edc|'
-    r'ppn|pajak|tax|pb\s*1|pbi|diskon|discount|disc|potongan|hemat|'
+    r'ppn|dpp|pajak|tax|pb\s*1|pbi|diskon|discount|disc|0isc|potongan|hemat|'
     r'voucher|kupon|coupon|service|svc|suc\s*chg|poin|point|saldo|sisa|bayar|pembayaran|'
     r'visa|mastercard|master\s*card|cc\.|card|other|'
     r'resto|restoran|rest|service\s*charge|'
@@ -331,8 +334,8 @@ class ReceiptParser {
   /// names in [_knownMerchants] fail.
   static const Map<String, String> _merchantStems = <String, String>{
     'indomar': 'Indomaret',
-    'alfam': 'Alfamart',
     'alfami': 'Alfamidi',
+    'alfam': 'Alfamart',
     'lawson': 'Lawson',
     'circle k': 'Circle K',
     'familymart': 'FamilyMart',

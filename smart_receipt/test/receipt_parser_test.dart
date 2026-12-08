@@ -1685,4 +1685,69 @@ void main() {
       expect(p.paymentMethod, 'Debit');
     });
   });
+
+  group('toleransi salah baca OCR (port raka, aditif)', () {
+    final ReceiptParser parser = ReceiptParser();
+
+    test('T0TAl / TOTAl tetap dikenali sebagai baris total', () {
+      // Aplikasi menjalankan corrector sebelum parser (ocr_service), jadi
+      // bentuk digit-mangled diperbaiki di sana; parser menerima hasilnya.
+      final ParsedReceipt p = parser.parse(correctOcrText(_raw(<String>[
+        'INDOMARET',
+        'AQUA 600ML 5.000',
+        'T0TAl 5.000',
+        'TUNAI 10.000',
+      ])));
+      expect(p.items, hasLength(1));
+      expect(p.total, 5000);
+      expect(p.itemsTotal, 5000);
+    });
+
+    test('baris KEMBALI AN tidak menjadi item', () {
+      final ParsedReceipt p = parser.parse(_raw(<String>[
+        'INDOMARET',
+        'AQUA 600ML 5.000',
+        'TUNAI 10.000',
+        'KEMBALI AN 5.000',
+      ]));
+      final List<String> names =
+          p.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(names.any((String n) => n.contains('KEMBALI')), isFalse);
+      expect(names.any((String n) => n.contains('5.000')), isFalse);
+    });
+
+    test('TOTAL Iter tidak menjadi item', () {
+      final ParsedReceipt p = parser.parse(_raw(<String>[
+        'INDOMARET',
+        'AQUA 600ML 5.000',
+        'TOTAL Iter 1',
+      ]));
+      final List<String> names =
+          p.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(names.any((String n) => n.contains('ITER')), isFalse);
+      expect(p.items, hasLength(1));
+    });
+
+    test('baris footer setelah item pertama tidak bocor sebagai item', () {
+      final ParsedReceipt p = parser.parse(correctOcrText(_raw(<String>[
+        'INDOMARET',
+        'AQUA 600ML 5.000',
+        'T0TAL 5.000',
+        'REGULER 50.700',
+      ])));
+      final List<String> names =
+          p.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(names.any((String n) => n.contains('REGULER')), isFalse,
+          reason: 'baris di bawah TOTAL tidak boleh jadi item');
+    });
+
+    test('Alfamidi lebih spesifik daripada Alfamart', () {
+      final ParsedReceipt p = parser.parse(correctOcrText(_raw(<String>[
+        'ALFAMIDI',
+        'AQUA 600ML 5.000',
+        'T0TAL 5.000',
+      ])));
+      expect(p.store, 'Alfamidi');
+    });
+  });
 }

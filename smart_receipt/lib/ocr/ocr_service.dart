@@ -82,6 +82,11 @@ class OcrService {
           hint: 'Pastikan file gambar valid lalu coba lagi.',
         );
       }
+      // The geometry copy preserves the original tones; it is only written when
+      // a photometric stage ran, and it is ours to clean up.
+      if (quality.geometryPath != null) {
+        tempFiles.add(quality.geometryPath!);
+      }
 
       onStage?.call(OcrStage.recognizing);
       OcrRawResult raw;
@@ -112,7 +117,9 @@ class OcrService {
       if (raw.isEmpty) {
         bool paperFound = true;
         try {
-          paperFound = await _preprocessor.containsReceiptPaper(quality.preparedPath);
+          paperFound = await _preprocessor.containsReceiptPaper(
+            quality.detectionPath,
+          );
         } catch (_) {
           paperFound = true;
         }
@@ -165,7 +172,9 @@ class OcrService {
         'total=${parsed.total}, sumber=${parsed.source}, '
         'brightness=${quality.brightness.toStringAsFixed(0)}, '
         'blur=${quality.blurScore.toStringAsFixed(1)}, '
-        'rotated=${quality.rotationDegrees}°',
+        'noise=${quality.noiseScore.toStringAsFixed(1)}, '
+        'rotated=${quality.rotationDegrees}°, '
+        'stages=${quality.appliedStages.join(",")}',
         name: 'SmartReceipt.OCR',
       );
 
@@ -239,7 +248,7 @@ class OcrService {
     try {
       final String perspPath = '${dir.path}/ocr_persp_$stamp.jpg';
       final String result = await _preprocessor.preparePerspectiveCorrected(
-        preparedPath: quality.preparedPath,
+        preparedPath: quality.detectionPath,
         outputPath: perspPath,
       );
       tempFiles.add(perspPath);
@@ -262,13 +271,13 @@ class OcrService {
     //    since the first pass is exactly what failed.
     ImageRegion? region;
     try {
-      region = await _preprocessor.detectPaperBounds(quality.preparedPath);
+      region = await _preprocessor.detectPaperBounds(quality.detectionPath);
     } catch (_) {
       region = null;
     }
     if (region == null) {
       try {
-        region = await _preprocessor.detectInkBounds(quality.preparedPath);
+        region = await _preprocessor.detectInkBounds(quality.detectionPath);
       } catch (_) {
         region = null;
       }
@@ -291,6 +300,25 @@ class OcrService {
           );
           tempFiles.add(cropPath);
           await attempt(cropPath);
+
+          // Deskew after the crop: on the full frame the projection profile is
+          // contaminated by table edges and the frame border. On the cropped
+          // receipt only text lines contribute, so the estimate is cleaner.
+          if (_preprocessor.config.deskewAfterCrop) {
+            try {
+              final String deskewPath = '${dir.path}/ocr_deskew_$stamp.jpg';
+              final String result = await _preprocessor.prepareDeskewed(
+                preparedPath: cropPath,
+                outputPath: deskewPath,
+              );
+              if (result == deskewPath) {
+                tempFiles.add(deskewPath);
+                await attempt(deskewPath);
+              }
+            } catch (_) {
+              // Best effort: keep the cropped reading.
+            }
+          }
         } catch (_) {
           // Ignore and continue with the other strategies.
         }

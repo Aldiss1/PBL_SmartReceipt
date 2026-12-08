@@ -208,7 +208,7 @@ void main() {
       );
 
       final ImageRegion? region =
-          await ImagePreprocessor().detectInkBounds(r.preparedPath);
+          await ImagePreprocessor().detectInkBounds(r.detectionPath);
       expect(region, isNotNull);
 
       // The detected box must sit inside the pasted receipt, not the whole frame.
@@ -229,7 +229,7 @@ void main() {
         outputPath: '${tmp.path}/blank_out.jpg',
       );
 
-      expect(await ImagePreprocessor().detectInkBounds(r.preparedPath), isNull);
+      expect(await ImagePreprocessor().detectInkBounds(r.detectionPath), isNull);
     });
 
     test('binarized copy is written as a readable image', () async {
@@ -293,7 +293,7 @@ void main() {
       );
 
       final ImageRegion? region =
-          await ImagePreprocessor().detectPaperBounds(r.preparedPath);
+          await ImagePreprocessor().detectPaperBounds(r.detectionPath);
       expect(region, isNotNull);
 
       // The box must sit on the sheet, not on the keys.
@@ -345,11 +345,11 @@ void main() {
       );
 
       expect(
-        await ImagePreprocessor().containsReceiptPaper(r.preparedPath),
+        await ImagePreprocessor().containsReceiptPaper(r.detectionPath),
         isTrue,
       );
       expect(
-        await ImagePreprocessor().detectPaperBounds(r.preparedPath),
+        await ImagePreprocessor().detectPaperBounds(r.detectionPath),
         isNotNull,
       );
     });
@@ -376,9 +376,9 @@ void main() {
         outputPath: '${tmp.path}/keys_only_out.jpg',
       );
 
-      expect(await ImagePreprocessor().detectPaperBounds(r.preparedPath), isNull);
+      expect(await ImagePreprocessor().detectPaperBounds(r.detectionPath), isNull);
       expect(
-        await ImagePreprocessor().containsReceiptPaper(r.preparedPath),
+        await ImagePreprocessor().containsReceiptPaper(r.detectionPath),
         isFalse,
       );
     });
@@ -392,10 +392,10 @@ void main() {
       );
 
       // Paper fills the frame, so there is nothing to crop to.
-      expect(await ImagePreprocessor().detectPaperBounds(r.preparedPath), isNull);
+      expect(await ImagePreprocessor().detectPaperBounds(r.detectionPath), isNull);
       // But it is still obviously paper, so capture validation must accept it.
       expect(
-        await ImagePreprocessor().containsReceiptPaper(r.preparedPath),
+        await ImagePreprocessor().containsReceiptPaper(r.detectionPath),
         isTrue,
       );
     });
@@ -472,7 +472,7 @@ void main() {
       final String perspPath = '${tmp.path}/persp_out.jpg';
       final String result =
           await ImagePreprocessor().preparePerspectiveCorrected(
-        preparedPath: r.preparedPath,
+        preparedPath: r.detectionPath,
         outputPath: perspPath,
       );
 

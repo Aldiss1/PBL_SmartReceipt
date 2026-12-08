@@ -416,3 +416,49 @@ berikutnya bisa diukur dengan cara yang sama.
 
 Rancangan dan rencana lengkapnya: `docs/superpowers/specs/2026-11-25-wrinkle-receipt-flattening-design.md`
 dan `docs/superpowers/plans/2026-11-25-wrinkle-receipt-flattening.md`.
+## Pipeline prapemrosesan citra (revisi 2026-12)
+
+Urutan tahap di `lib/ocr/image_quality.dart` sengaja tetap, karena urutan adalah
+bagian dari desain:
+
+| # | Tahap | Metode | Pemicu | Fungsi |
+|---|---|---|---|---|
+| 0 | Orientasi | EXIF `bakeOrientation` | selalu | foto tegak |
+| 1 | Skala | cap 3000 px / upscale short edge 900 px | selalu | piksel per karakter |
+| 2 | Deskew | projection profile 2 tahap | selalu | teks horizontal |
+| 3 | Gamma | gamma dihitung dari mean → 128 | mean < 82 | perbaiki eksposur |
+| 4 | **Shadow removal** | bagi dengan box-blur iluminasi | spread p95−p5 ≥ 40 | ratakan bayangan |
+| 5 | **Median 3×3** | median per kanal | sigma noise ≥ 4 | buang noise sensor |
+| 6 | **CLAHE** | 8×8 tile, clip 2.5, bilinear | selalu (dapat dimatikan) | kontras lokal |
+| 7 | Unsharp mask | `orig + 1.2·(orig − blur)` | blur < 45 | pertajam tepi |
+| 8 | **Homography** | 4 sudut kertas → proyektif | jalur retry | koreksi keystone |
+| 9 | **Morphology** | opening lalu closing 3×3 | jalur binarisasi | buang speckle |
+
+Tahap 4, 5, 6, 8, 9 dan urutan "denoise sebelum sharpen" adalah yang ditambahkan
+revisi. **Denoise harus mendahului unsharp mask**: sebelumnya sharpening jalan
+lebih dulu sehingga noise kertas ikut diperkuat.
+
+### Penting: `gaussianBlur` dan `grayscale` bekerja in-place
+
+Keduanya memodifikasi gambar sumber dan mengembalikan objek yang sama. Kode yang
+menulis `blur = gaussianBlur(image)` lalu memakai `image` sebagai "asli" akan
+membandingkan gambar dengan dirinya sendiri. Inilah sebabnya unsharp mask lama
+sebenarnya **no-op**; sekarang setiap pemakaian melewati `img.Image.from(...)`.
+
+### Studi ablasi
+
+`ImagePipelineConfig` punya saklar per tahap, plus `ImagePipelineConfig.legacy`
+yang mematikan semua tambahan revisi. Ablation dijalankan dengan menyalakan satu
+tahap sekaligus:
+
+```dart
+final ImagePreprocessor pre = ImagePreprocessor(
+  config: ImagePipelineConfig.legacy.copyWith(denoise: true),
+);
+```
+
+Metrik yang dilaporkan untuk tiap konfigurasi: CER dev, CER held-out, akurasi
+kategori CORD (n=182), cakupan gerbang review, dan latensi. `ImageQualityReport`
+mencatat tahap yang benar-benar jalan (`appliedStages`, `noiseScore`) dan
+`OcrService` menuliskannya ke log, sehingga bukti per scan bisa dikumpulkan
+tanpa instrumentasi tambahan.

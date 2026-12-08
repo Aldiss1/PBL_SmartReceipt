@@ -30,6 +30,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Black-box UI acceptance suite (androidTest/). Espresso drives the
+        // Flutter app's Android host; UiAutomator reads the semantics tree that
+        // Flutter publishes to the accessibility layer.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
@@ -50,3 +54,18 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Versions are aligned with the androidx.test stack that the Flutter
+    // `integration_test` plugin already puts on the app's runtime classpath
+    // (espresso 3.3.0 / runner 1.3.0). AGP's "consistent resolution" pins the
+    // androidTest classpath to the app's versions, so requesting newer ones
+    // fails to resolve.
+    androidTestImplementation("androidx.test:core:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.3.0")
+    androidTestImplementation("androidx.test:rules:1.2.0")
+    androidTestImplementation("androidx.test.ext:junit:1.1.1")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.3.0")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.2.0")
+}
+

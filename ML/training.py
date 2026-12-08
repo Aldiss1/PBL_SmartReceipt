@@ -578,3 +578,48 @@ def to_app_categories(labels) -> list[str]:
     return [
         CATEGORY_NAMES[LABEL_TO_CATEGORY_ID.get(str(label), 9)] for label in labels
     ]
+
+
+# ---------------------------------------------------------------------------
+# Export
+# ---------------------------------------------------------------------------
+def export_model(
+    model: Pipeline,
+    path: Path,
+    review_margin: float,
+    source_format: str | None = None,
+) -> dict:
+    """Tulis model ke JSON yang bisa dijalankan `TfidfNaiveBayesEngine`.
+
+    [source_format] mencatat asal artefak ("joblib" bila dikonversi lewat
+    `model_loader.export_app_json`). Kunci ini murni informatif: mesin Dart
+    memakainya untuk menampilkan provenance, bukan untuk mengubah perhitungan.
+    """
+    tfidf = model.named_steps["tfidf"]
+    nb = model.named_steps["nb"]
+    payload = {
+        "classes": [str(item) for item in nb.classes_],
+        "analyzer": tfidf.analyzer,
+        "ngram_range": list(tfidf.ngram_range),
+        "sublinear_tf": tfidf.sublinear_tf,
+        "norm": tfidf.norm,
+        "lowercase": tfidf.lowercase,
+        # Aplikasi hanya menjalankan preprocessor bila penanda ini ada.
+        "preprocessing": PREPROCESSING_VERSION,
+        "vocabulary": {key: int(value) for key, value in tfidf.vocabulary_.items()},
+        "idf": [round(float(value), 5) for value in tfidf.idf_],
+        "class_log_prior": [round(float(value), 6) for value in nb.class_log_prior_],
+        "feature_log_prob": [
+            [round(float(value), 4) for value in row] for row in nb.feature_log_prob_
+        ],
+        # `review_margin` dibaca Dart; `threshold` (posterior) sengaja tidak
+        # ditulis karena posterior model ini saturasi.
+        "review_margin": round(float(review_margin), 2),
+        "fallback_label": "Perlu Review",
+    }
+    if source_format is not None:
+        payload["source_format"] = str(source_format)
+    Path(path).write_text(
+        json.dumps(payload, separators=(",", ":")), encoding="utf-8"
+    )
+    return payload

@@ -55,7 +55,7 @@ from train_real_model import load_csv
 
 HERE = Path(__file__).resolve().parent
 APP = HERE.parent / "smart_receipt"
-MODEL_JSON = APP / "assets" / "model_kategori_linear.json"
+MODEL_JSON = HERE / "model_kategori_linear.json"
 CATALOG_JSON = APP / "assets" / "katalog_produk.json"
 CATALOG_TRAIN_CSV = HERE / "Dataset_Katalog_Indonesia_Sintetis_v1.csv"
 BASE_CSV = HERE / "Dataset_SmartReceipt_Sintetis.csv"

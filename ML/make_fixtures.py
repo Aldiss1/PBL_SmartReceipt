@@ -79,10 +79,10 @@ HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent
 APP = PROJECT / "smart_receipt"
 
-#: Artefak yang benar-benar dikirim ke aplikasi. Fixture paritas harus
-#: mendeskripsikan berkas inilah (bukan salinan ``ML/`` yang bisa menyimpang),
-#: karena uji Dart memuat aset yang sama dari ``assets/``.
-MODEL_JSON = APP / "assets" / "model_kategori_linear.json"
+#: Sumber kebenaran artefak model. Aplikasi hanya menerima `.bin` + `.tflite`
+#: hasil ekspor dari berkas ini; fixture paritas harus mendeskripsikan bobot
+#: yang sama persis, jadi skrip ini membaca sumber di ``ML/``.
+MODEL_JSON = HERE / "model_kategori_linear.json"
 CATALOG_JSON = APP / "assets" / "katalog_produk.json"
 BASE_CSV = HERE / "Dataset_SmartReceipt_Sintetis.csv"
 

@@ -45,7 +45,7 @@ REPO = HERE.parent
 
 TRAIN_CSV = HERE / "real_struk_train.csv"
 SYNTH_CSV = HERE / "Dataset_SmartReceipt_Sintetis.csv"
-MODEL_JSON = REPO / "smart_receipt" / "assets" / "model_kategori_linear.json"
+MODEL_JSON = HERE / "model_kategori_linear.json"
 CATALOG_JSON = REPO / "smart_receipt" / "assets" / "katalog_produk.json"
 
 SEED = 20261123

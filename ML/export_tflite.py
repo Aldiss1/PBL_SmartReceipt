@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-ASSET_JSON = HERE.parent / "smart_receipt" / "assets" / "model_kategori_linear.json"
+ASSET_JSON = HERE / "model_kategori_linear.json"
 ASSET_TFLITE = HERE.parent / "smart_receipt" / "assets" / "model_kategori_linear.tflite"
 
 

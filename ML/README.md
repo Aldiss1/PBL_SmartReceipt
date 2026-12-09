@@ -22,6 +22,8 @@ Teks Item Hasil OCR
 | Ekstraksi fitur | `features.py` (union `word` + `char_wb`) |
 | Resep pelatihan | `training.py` |
 | Ekspor JSON + oracle paritas | `export_linear.py` |
+| Ekspor kontrak vektorisasi biner `SRLR1` | `export_binary.py` (`.bin` + `--verify`) |
+| Konversi bobot ke TFLite | `export_tflite.py` |
 | CLI pembangkit artefak | `train_real_model.py` |
 | Lapisan katalog | `catalog_lookup.py` + `katalog_produk_indonesia_v1.json` |
 | Pemuat model seragam (joblib **atau** JSON) | `model_loader.py` |
@@ -30,7 +32,7 @@ Teks Item Hasil OCR
 | Pengukur gate akhir | `gate_akhir.py` |
 | Pembanding varian | `compare_models.py` |
 | Pengambil struk asli (CORD v2) | `import_cord.py` → `real_struk_train.csv`, `real_struk_indonesia.csv` |
-| Model produksi | `model_kategori_linear.json` → disalin ke `smart_receipt/assets/` |
+| Model produksi | `model_kategori_linear.json` → sumber ekspor `.bin` + `.tflite` di `smart_receipt/assets/` |
 
 Notebook `SmartReceipt_Klasifikasi_Kategori_v2.ipynb` dan notebook di `uts/`
 **masih mendokumentasikan model Naive Bayes lama** dan bersifat historis, bukan
@@ -47,13 +49,15 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt
   --real-train real_struk_train.csv \
   --real-test real_struk_indonesia.csv \
   --output model_kategori_linear.json
-cp model_kategori_linear.json ../smart_receipt/assets/model_kategori_linear.json
+.venv/bin/python export_binary.py      # .bin (kontrak SRLR1) + verifikasi paritas
+.venv/bin/python export_tflite.py      # .tflite (bobot) + verifikasi paritas
 .venv/bin/python make_fixtures.py      # segarkan fixture uji Dart
 ```
 
 CLI juga menulis `model_kategori_linear.joblib` di sebelah JSON untuk inspeksi;
-yang dikirim ke aplikasi hanya JSON. Artefak yang dikirim **wajib** dilatih
-dengan `--real-train`; tanpa flag itu model kembali runtuh pada struk asli.
+yang dikirim ke aplikasi hanya `.bin` + `.tflite`, tanpa JSON. Artefak yang
+dikirim **wajib** dilatih dengan `--real-train`; tanpa flag itu model kembali
+runtuh pada struk asli.
 
 ---
 
@@ -285,29 +289,36 @@ log-odds, bukan probabilitas.
 
 ## 6. Integrasi ke Aplikasi (on-device)
 
-Model diekspor ke JSON oleh `export_linear.export_linear_model`. Artefak
-`ML/model_kategori_linear.json` disalin **byte-identik** ke
-`smart_receipt/assets/model_kategori_linear.json`:
+Model diekspor oleh `export_linear.export_linear_model` ke JSON, lalu JSON itu
+menjadi **sumber tunggal** dua artefak aplikasi: kontrak biner `.bin`
+(`export_binary.py`) dan bobot `.tflite` (`export_tflite.py`). Tidak ada JSON
+model di `smart_receipt/assets/`.
 
-* **5.122.913 byte (4,88 MiB)**
-* sha256 `e8c0b27a230dbba54eb84b333aca9a1e9087c7c13a8ad1ce7ea557db83186729`
+* **`ML/model_kategori_linear.json`** — sumber kebenaran (5.122.913 byte, sha256
+  `e8c0b27a230dbba54eb84b333aca9a1e9087c7c13a8ad1ce7ea557db83186729`), hanya
+  dipakai skrip Python.
+* **`smart_receipt/assets/model_kategori_linear.bin`** — 452.638 byte, format
+  `SRLR1` (little-endian, tanpa padding).
+* **`smart_receipt/assets/model_kategori_linear.tflite`** — 1.801.380 byte,
+  graf `Dense(15, softmax)`.
 
-| Kunci | Isi |
+Kontrak `SRLR1` memuat semua yang dibutuhkan mesin Dart untuk menghitung fitur,
+tanpa bobot:
+
+| Bagian | Isi |
 |---|---|
-| `model_type` | `linear_softmax` |
-| `classes` | 15 label kategori |
-| `label_to_category_id` | 15 label → 9 id kategori aplikasi |
-| `blocks` | `word` dan `char_wb`, masing-masing `analyzer`, `ngram_range`, `sublinear_tf`, `lowercase`, `norm`, `token_pattern` (blok kata), `vocabulary`, `idf`, `weight` |
-| `coef` | 15 × 30.000, dibulatkan 6 desimal |
-| `intercept` | 15 nilai, 8 desimal |
-| `preprocessing` | `flutter_id_v1` |
-| `review_threshold` | 0.37 |
-| `fallback_label` | `Perlu Review` |
+| header | magic `SRLR1`, versi, flag preprocessing `flutter_id_v1`, jumlah blok |
+| per blok (`word`, `char_wb`) | nama, analyzer, `minN`/`maxN`, flag `sublinear_tf`/`lowercase`, bobot blok, `token_pattern`, kosakata (indeks + term), IDF float32 |
+| metadata | daftar 15 kelas, peta label → id kategori, `review_threshold` 0.37, label fallback `Perlu Review` |
+
+`coef`/`intercept` **tidak** ada di `.bin`; keduanya hanya hidup di `.tflite`.
 
 `export_linear.replay(payload, raw)` adalah implementasi referensi inferensi
 on-device **tanpa scikit-learn**: ia menormalkan teks, menghitung kedua blok
 TF-IDF, menggabungkannya dengan bobot, lalu softmax. Fungsi ini juga oracle
-paritas Python↔Dart.
+paritas Python↔Dart. `export_binary.py --verify` merekonstruksi payload dari
+`.bin` lalu membandingkannya dengan JSON pada 300 sampel eval (max diff
+1,43e-08, 0 argmax berbeda).
 
 `smart_receipt/lib/ml/item_classifier.dart` (`ItemClassifier`) memuat aset
 
@@ -332,9 +343,10 @@ model → fallback. Latensi terukur **0.079 ms/item**, tanpa jaringan.
 
 | Aset | Ukuran |
 |---|---:|
-| `model_kategori_linear.json` | 4,88 MiB |
+| `model_kategori_linear.bin` | 452.638 B (≈ 0,43 MiB) |
+| `model_kategori_linear.tflite` | 1.801.380 B (≈ 1,72 MiB) |
 | `katalog_produk.json` | 28.713 B |
-| **Total** | **4,91 MiB** dari plafon 6 MB |
+| **Total** | **≈ 2,18 MiB** dari plafon 6 MB |
 
 `assets/eval_dataset_dummy.json` (300 baris uji sintetis) juga dibundel untuk
 uji regresi, tetapi bukan bagian dari anggaran model.
@@ -365,14 +377,17 @@ karena presisinya aman. **Jangan klaim katalog menaikkan akurasi.**
 
 ### Uji yang menjaga kontrak ini
 
-Dart memiliki 162 uji. Yang menjaga batas Python↔Dart dan artefak kiriman:
+Dart memiliki lebih dari 390 uji. Yang menjaga batas Python↔Dart dan artefak
+kiriman:
 
 | Berkas | Menjaga apa |
 |---|---|
-| `test/ml_parity_test.dart` | 324/324 kesepakatan Python↔Dart pada `source`, `topLabel`, `categoryId`, `confidence` (toleransi 1e-9), dan `needsReview` |
+| `test/ml_parity_test.dart` | 324/324 kesepakatan Python↔Dart pada `source`, `topLabel`, `categoryId`, `confidence` (toleransi 1e-4, float32 TFLite), dan `needsReview` |
 | `test/ml_shipped_model_test.dart` | gate akurasi CORD 182 baris, gate review validasi, regresi set uji, dan latensi |
-| `test/ml_feature_extractor_test.dart` | vektorisasi word + char_wb dan bobot blok |
-| `test/ml_linear_classifier_test.dart` | softmax, pemetaan label, dan gerbang review |
+| `test/ml_item_classifier_test.dart` | orkestrasi katalog→model, paritas TFLite vs fixture, degradasi aset |
+| `test/ml_feature_extractor_test.dart` | vektorisasi word + char_wb dan bobot blok dari kontrak `.bin` |
+| `test/model_contract_test.dart` | parser `SRLR1`: dimensi, metadata, magic/versi/berkas terpotong |
+| `test/ml_tflite_host_test.dart` | `LiteRtRunner.fromBuffer` memuat `.tflite` dan mengeluarkan 15 probabilitas |
 | `test/ml_catalog_matcher_test.dart` | urutan exact → token-set → fuzzy dan tie-break |
 | `test/ml_text_normalizer_test.dart` | 326 kasus paritas preprocessing |
 

@@ -132,7 +132,7 @@ PBL_SmartReceipt/
 |   |-- training.py, features.py, preprocessing.py, export_linear.py, export_tflite.py
 |   |-- train_real_model.py, model_loader.py, catalog_lookup.py, import_cord.py
 |   |-- report_*.py, gate_akhir.py, compare_models.py
-|   |-- model_kategori_linear.json / .tflite
+|   |-- model_kategori_linear.json (sumber) -> .bin + .tflite (dikirim)
 |   |-- export_binary.py         # ekspor kontrak SRLR1 -> .bin
 |   |-- README.md, TFLITE_GUIDE.md
 |   `-- uts/                    # Notebook eksperimen historis (per anggota)
@@ -375,8 +375,8 @@ cd ML
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python import_cord.py        # sekali: unduh CORD v2 -> 2 CSV
 .venv/bin/python train_real_model.py --real-train   # WAJIB --real-train
-cp model_kategori_linear.json ../smart_receipt/assets/
-.venv/bin/python export_tflite.py      # konversi ke .tflite
+.venv/bin/python export_binary.py      # kontrak SRLR1 -> assets/*.bin (+ --verify)
+.venv/bin/python export_tflite.py      # bobot -> assets/*.tflite
 .venv/bin/python make_fixtures.py      # fixture uji Dart
 ```
 
@@ -402,7 +402,7 @@ cp model_kategori_linear.json ../smart_receipt/assets/
 
 Entry point. Membuat `ThemeController` & `CurrencyController`, menyusun `MultiProvider`:
 - `ChangeNotifierProvider<ReceiptProvider>` - memuat data SQLite saat start.
-- `Provider<ItemClassifier>` (`lazy: false`) - model (sekitar 4,9 MB) dimuat di background tanpa menahan splash; `load()` tidak pernah throw.
+- `Provider<ItemClassifier>` (`lazy: false`) - kontrak `.bin` + bobot `.tflite` (total sekitar 2,2 MB) dimuat di background tanpa menahan splash; `load()` tidak pernah throw.
 
 Home awal: `SplashScreen`.
 
@@ -414,7 +414,6 @@ Home awal: `SplashScreen`.
 | `catalog_matcher.dart` | Port Dart dari `ML/catalog_lookup.py`. Pencocokan 3 tingkat: exact -> token-set -> fuzzy (Levenshtein, hanya kueri 1 token; tie-break categoryId terkecil lalu nama). |
 | `feature_extractor.dart` | Reproduksi TF-IDF `word` + `char_wb` dari kontrak biner `.bin` (analyzer, n-gram, idf, kosakata, bobot blok) - kontrak dengan `export_linear.py::replay`. `transform()` -> sparse vector. |
 | `model_contract.dart` | Parser biner `SRLR1`: kosakata, IDF, kelas, peta label, ambang review, label fallback. Melempar `FormatException` pada berkas rusak. |
-| `tflite_classifier.dart` | `LiteRtRunner`/`TfliteClassifier`: satu-satunya jalur inferensi model, memuat `.tflite` dari aset atau byte. |
 | `tflite_classifier.dart` | `TfliteRunner` (abstrak, injectable untuk test), `LiteRtRunner` (produksi via flutter_litert), `TfliteClassifier`: sparse -> dense Float32 -> softmax. |
 | `item_classifier.dart` | **Titik masuk inferensi** (urutan lengkap di bagian 5.2). Enum `ItemPredictionSource`, kelas `ItemPrediction`. |
 | `suggested_category.dart` | Saran kategori untuk item yang diketik manual di layar review; null bila model belum siap/input kosong/confidence 0. |

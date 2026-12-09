@@ -188,7 +188,8 @@ def _argmax(values) -> int:
     """Indeks nilai terbesar; seri dipecah oleh indeks terkecil.
 
     Sama dengan ``numpy.argmax`` dan dengan pengurutan Dart di
-    ``LinearClassifier.predict`` yang memecah seri menurut indeks kelas.
+    ``ItemClassifier._predictionFromProbabilities`` yang memecah seri menurut
+    indeks kelas.
     """
     best = 0
     for index in range(1, len(values)):
@@ -884,9 +885,9 @@ def main() -> None:
 def write_tflite_parity_fixture(payload: dict, samples: list[dict]) -> None:
     """Tulis `tflite_parity.json`: input sparse + probabilitas replay.
 
-    Dipakai `ml_tflite_classifier_test.dart` untuk membuktikan `TfliteClassifier`
-    (jalur TFLite) menghasilkan distribusi yang sama dengan `LinearClassifier`
-    (jalur JSON) pada 300 sampel yang sama.
+    Dipakai `ml_item_classifier_test.dart` untuk membuktikan `LiteRtRunner`
+    (jalur TFLite) menghasilkan distribusi yang sama dengan replay Python pada
+    300 sampel yang sama.
     """
     cases = build_tflite_parity_cases(payload, samples)
     TFLITE_PARITY_FIXTURE.write_text(

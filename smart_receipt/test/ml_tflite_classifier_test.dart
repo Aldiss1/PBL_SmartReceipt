@@ -30,6 +30,14 @@ void main() {
       );
       expect(runner.closed, isTrue);
     });
+
+    test('close() dua kali tidak menutup runner dua kali', () {
+      final _StubRunner runner = _StubRunner(<double>[0, 2, 0]);
+      final TfliteClassifier classifier = TfliteClassifier(runner);
+      classifier.close();
+      classifier.close();
+      expect(runner.closeCount, 1);
+    });
   });
 
   group('sparse-to-dense conversion', () {
@@ -78,6 +86,7 @@ class _StubRunner implements TfliteRunner {
   final List<double> logits;
   final List<Float32List> received = <Float32List>[];
   bool closed = false;
+  int closeCount = 0;
 
   @override
   Future<Float32List> run(Float32List input) {
@@ -97,5 +106,6 @@ class _StubRunner implements TfliteRunner {
   @override
   void close() {
     closed = true;
+    closeCount++;
   }
 }

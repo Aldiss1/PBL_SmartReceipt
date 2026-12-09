@@ -8,8 +8,9 @@ Paritas dengan jalur JSON dijamin oleh dua pengujian:
 
 * Python-side (skrip ini, `--verify`): membandingkan output TFLite interpreter
   dengan `export_linear.replay` pada fixture eval.
-* Dart-side (`smart_receipt/test/ml_tflite_classifier_test.dart`): membandingkan
-  `TfliteClassifier` dengan `LinearClassifier` pada 300 sampel yang sama.
+* Dart-side (`smart_receipt/test/ml_item_classifier_test.dart`): menjalankan
+  300 kasus fixture yang sama lewat `LiteRtRunner` nyata dan membandingkan
+  probabilitasnya dengan replay Python (toleransi 1e-4).
 
 Usage (dari `ML/`):
 

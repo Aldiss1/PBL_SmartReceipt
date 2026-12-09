@@ -4,7 +4,8 @@ Semua angka di berkas keluaran **diukur** di sini, bukan disalin dari laporan.
 Tiga baris model diukur pada set uji CORD yang sama:
 
 * ``shipped`` — artefak yang benar-benar dikirim
-  (``smart_receipt/assets/model_kategori_linear.json``), dijalankan lewat
+  (``ML/model_kategori_linear.json``, sumber ekspor `.bin`/`.tflite`),
+  dijalankan lewat
   ``export_linear.replay`` (model telanjang, tanpa lapisan katalog) dengan
   ambang review dari artefak (0,37). Inilah angka yang dipakai lantai rencana.
 * ``shipped_orchestrator_catalog`` — jalur orkestrator kiriman

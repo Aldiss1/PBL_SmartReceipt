@@ -75,7 +75,13 @@ class TfliteClassifier {
   }
 
   /// Melepas resource native; setelah ini instance tidak bisa dipakai lagi.
+  ///
+  /// Idempoten: pemanggilan kedua tidak menyentuh interpreter lagi, sehingga
+  /// pemilik yang membersihkan dua kali (mis. `dispose()` ganda) aman.
   void close() {
+    if (_closed) {
+      return;
+    }
     _closed = true;
     _runner.close();
   }

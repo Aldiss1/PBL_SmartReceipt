@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
-import 'image_denoiser.dart';
 
 /// Which local-contrast algorithm the pipeline applies.
 enum LocalContrastMode {
@@ -677,16 +676,13 @@ class ImagePreprocessor {
     if (raw == null) {
       return preparedPath;
     }
-    // Despeckle first. The binarisation threshold is deliberately sensitive so
-    // faint print survives, which also makes it amplify sensor/JPEG speckle;
-    // a median pass removes that speckle without touching the strokes. The
-    // threshold is lower than the capture-time default (35 vs 60) because JPEG
-    // compression smears a salt pixel into a grey blob that a 60-level gate no
-    // longer recognises as noise, and the trigger is lower because this path is
-    // the last resort and can afford the cleanup.
-    final img.Image decoded = config.despeckle
-        ? ImageDenoiser.clean(raw, threshold: 35, triggerRatio: 0.001).image
-        : raw;
+    // No median pass here. A 3x3 median treats every pixel of a 1 px stroke as
+    // an outlier (its neighbours are paper-white) and replaces it with white,
+    // erasing exactly the faint thin print this last-resort path exists to
+    // recover. Speckle is instead removed *after* thresholding by
+    // `_removeSmallDarkBlobs`, which judges a whole connected component and so
+    // keeps a line while dropping an isolated dot.
+    final img.Image decoded = raw;
 
     final img.Image gray = img.grayscale(decoded);
     final img.Image binary = img.Image(
@@ -738,11 +734,18 @@ class ImagePreprocessor {
     }
 
     // Binarisation turns faint paper texture and JPEG ringing into isolated
-    // dark pixels. Opening removes components smaller than the structuring
-    // element (single-pixel speckle), then closing refills pinholes that the
-    // threshold punched inside real strokes.
+    // dark pixels. Closing refills pinholes the threshold punched inside real
+    // strokes.
+    //
+    // The *opening* (erode then dilate) is skipped when component despeckle is
+    // active: a 3x3 erosion deletes every stroke thinner than 3 px, which is
+    // exactly the faint thin print this path is meant to recover. `_removeSmallDarkBlobs`
+    // removes the same speckle by connected component, so it keeps a 1 px line
+    // (long) and drops an isolated dot (small in both axes).
     if (config.morphology) {
-      _morphologicalOpenInPlace(binary);
+      if (!config.despeckle) {
+        _morphologicalOpenInPlace(binary);
+      }
       _morphologicalCloseInPlace(binary);
     }
 

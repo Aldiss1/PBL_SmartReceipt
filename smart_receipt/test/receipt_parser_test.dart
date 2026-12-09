@@ -1750,4 +1750,97 @@ void main() {
       expect(p.store, 'Alfamidi');
     });
   });
+
+  group('scan Indomaret nyata: alamat dan VOUCHER salah baca', () {
+    /// Kotak persis yang dikembalikan ML Kit untuk satu struk Indomaret yang
+    /// difoto lewat kamera emulator. OCR membaca `VOUCHER` sebagai `VQUCHER`
+    /// (O -> Q) dan membiarkan baris alamat utuh dengan kode pos 65141.
+    final OcrRawResult raw = OcrRawResult(
+      lines: <OcrLine>[
+        for (final (double l, double t, double r, double b, String text)
+            in <(double, double, double, double, String)>[
+          (441, 27, 478, 46, 'tat'),
+          (352, 42, 494, 76, 'IOndsmae)'),
+          (157, 92, 247, 128, 'AWA TiMURE'),
+          (103, 107, 130, 131, 'ANO'),
+          (124, 114, 274, 141, '13128iaca16520'),
+          (133, 149, 314, 177, 'SAXOPHONE JMALANG'),
+          (99, 180, 381, 218, 'L SAXOFONE NO., JAT IMULYO'),
+          (67, 221, 423, 252, 'NEC LOVOKVARU, KOTA MALANG,  65141'),
+          (17, 293, 466, 325, '17.11.26-20:55/4.6.0/FSMB-9494901/6RACI/01'),
+          (15, 368, 228, 396, 'NU/FNLY CLN PRTC3#1S'),
+          (284, 368, 360, 395, '1 18800'),
+          (408, 365, 470, 391, '18.800'),
+          (264, 407, 358, 429, 'VQUCHER :'),
+          (398, 401, 468, 428, '4.000'),
+          (16, 442, 228, 467, 'NUUO FNLY NR 3X110 &'),
+          (286, 439, 361, 467, '1 18800'),
+          (408, 440, 471, 463, '18.800'),
+          (264, 478, 470, 500, 'VQUCHER :  4.000'),
+          (19, 512, 229, 538, "IDM F/T ZPLY 3X180'S"),
+          (284, 510, 359, 538, '1 24500'),
+          (408, 514, 472, 535, '24.500'),
+          (17, 549, 231, 573, 'ENINA BS F/MS 100 NL'),
+          (277, 546, 359, 572, '1 38600'),
+          (407, 548, 470, 571, '38.600'),
+          (265, 582, 358, 605, 'VOUCHER :'),
+          (399, 585, 470, 607, '6.700'),
+          (202, 649, 357, 679, 'TOTAL BELAN JA :'),
+          (406, 654, 471, 676, '86.000'),
+          (244, 721, 358, 746, 'NON TUNAI :'),
+          (406, 723, 470, 748, '86.000'),
+          (240, 756, 369, 783, 'ANDA HENAT:'),
+          (408, 757, 470, 780, '14.700'),
+          (22, 794, 53, 815, 'PPN'),
+          (108, 788, 360, 820, ':DPP= 83, 161 PPN=  9.979'),
+          (23, 823, 221, 853, 'HARGA JUAL  1 90.721'),
+          (75, 861, 425, 888, 'OR BRI-TRXID:FSM82611172055460101'),
+          (23, 892, 502, 922, 'NO2******s*AAAG,PURCHASE :86,000'),
+          (98, 935, 305, 963, 'LAYANAN KONSUMEN'),
+          (40, 951, 372, 983, 'hSWA 0811.1500.280 TELP  1500280'),
+          (75, 974, 339, 1002, 'KOWTAk g INDOMARE E CO ID'),
+          (78, 991, 332, 1025, 'SELANJA LEBIHH MUDAH DI'),
+          (135, 1013, 288, 1044, 'KLIKINDOMARET'),
+          (101, 1028, 346, 1069, 'AES ONGKIR 1 JAM SAMPAI'),
+        ])
+          OcrLine(text: text, left: l, top: t, right: r, bottom: b),
+      ],
+      fullText: '(lihat kotak)',
+    );
+
+    late ParsedReceipt parsed;
+    setUpAll(() => parsed = ReceiptParser().parse(correctOcrText(raw)));
+
+    test('baris alamat dengan kode pos bukan item', () {
+      final List<String> names =
+          parsed.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(
+        names.any((String n) => n.contains('MALANG') || n.contains('LOVOKVARU')),
+        isFalse,
+        reason: 'alamat toko tidak boleh menjadi produk',
+      );
+    });
+
+    test('VQUCHER (VOUCHER salah baca) adalah diskon, bukan item', () {
+      final List<String> names =
+          parsed.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(
+        names.any((String n) => n.contains('QUCHER') || n.contains('OUCHER')),
+        isFalse,
+        reason: 'baris voucher bukan produk',
+      );
+      // 4.000 + 4.000 + 6.700
+      expect(parsed.discountTotal, 14700);
+    });
+
+    test('empat produk terbaca dan totalnya cocok dengan struk', () {
+      expect(parsed.items, hasLength(4));
+      expect(
+        parsed.items.map((ParsedItem i) => i.lineTotal).toList(),
+        <int>[18800, 18800, 24500, 38600],
+      );
+      expect(parsed.total, 86000);
+      expect(parsed.itemsTotal - parsed.discountTotal, 86000);
+    });
+  });
 }

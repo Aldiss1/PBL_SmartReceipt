@@ -302,7 +302,11 @@ class ReceiptParser {
     r'harga\s*jual|anda\s*hemat|terima\s*kasih|terimakasih|npwp|'
     r'lunas|dikembalikan|dibeli|'
     r'kasir|npk|struk|nota|invoice|kwitansi|tanggal|jam|waktu|telp|tel|'
-    r'fax|phone|jl\.?|jalan|persero|layanan|konsumen|call|sms|email|www)\b',
+    r'fax|phone|jl\.?|jalan|persero|layanan|konsumen|call|sms|email|www|'
+    // Alamat toko: baris `..., KOTA MALANG, 65141` punya banyak huruf dan
+    // angka akhir (kode pos), jadi lolos semua uji produk. Penanda wilayah
+    // membuatnya jelas bukan produk yang dibeli.
+    r'kota|kabupaten|kecamatan|kelurahan)\b',
     caseSensitive: false,
   );
 
@@ -1299,17 +1303,36 @@ class ReceiptParser {
       final _Row row = _withoutPercentages(rows[i]);
       if (_isBareSummaryLabel(row.text) &&
           !_isColumnHeader(row.text) &&
-          !_isTotalHeading(rows, i)) {
+          !_isTotalHeading(rows, i) &&
+          // A voucher/discount line is printed *between* products on many
+          // receipts (Indomaret applies one per item), so it cannot mark the
+          // end of the item list. Only the totals block does.
+          !_isDiscountOnlyLabel(row.text)) {
         return i;
       }
       if (_splitRow(row).numbers.isEmpty) {
         continue;
       }
-      if (_isSummaryLabelWithAmount(row)) {
+      if (_isSummaryLabelWithAmount(row) &&
+          !_isDiscountOnlyLabel(row.text)) {
         return i;
       }
     }
     return rows.length;
+  }
+
+  /// A discount label with no other summary role.
+  ///
+  /// Discounts are the one summary word that can legitimately sit inside the
+  /// product list, so they are excluded from the item-list cutoff.
+  bool _isDiscountOnlyLabel(String text) {
+    return _isDiscountLabel(text) &&
+        !_totalWords.hasMatch(text) &&
+        !_subtotalWords.hasMatch(text) &&
+        !_conclusiveTaxWords.hasMatch(text) &&
+        !_paymentWords.hasMatch(text) &&
+        !_changeWords.hasMatch(text) &&
+        !_itemCountWords.hasMatch(text);
   }
 
   /// Drops `11%` / `5 %` tokens from a *label* row. A percentage is a rate, not
@@ -1514,6 +1537,7 @@ class ReceiptParser {
     'pajak',
     'bayar',
     'qty',
+    'voucher',
   ];
 
   bool _matchesFuzzyKeyword(String text) {
@@ -2160,9 +2184,9 @@ class ReceiptParser {
     int total = 0;
     for (int i = 0; i < rows.length; i++) {
       final _Row row = rows[i];
-      if (!_discountWords.hasMatch(row.text) ||
+      if (!_isDiscountLabel(row.text) ||
           _isTotalLabel(row.text) ||
-          _savingsSummary.hasMatch(row.text)) {
+          _isSavingsSummary(row.text)) {
         continue;
       }
       final int? value = _valueForLabel(rows, i);
@@ -2171,6 +2195,54 @@ class ReceiptParser {
       }
     }
     return total;
+  }
+
+  /// Discount words, tolerant of the OCR substitutions thermal print causes.
+  ///
+  /// `VOUCHER` comes back as `VQUCHER` often enough that a literal regex misses
+  /// it, and a missed discount both adds a phantom product and leaves the item
+  /// sum too high.
+  static const List<String> _discountFuzzy = <String>[
+    'diskon',
+    'potongan',
+    'hemat',
+    'voucher',
+  ];
+
+  bool _isDiscountLabel(String text) {
+    if (_discountWords.hasMatch(text)) {
+      return true;
+    }
+    for (final String token in text.toLowerCase().split(RegExp(r'[^a-z]+'))) {
+      if (token.length < 4) {
+        continue;
+      }
+      for (final String keyword in _discountFuzzy) {
+        if (_fuzzyMatch(token, keyword)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// True for the "you saved" summary (`ANDA HEMAT`), which is *not* a
+  /// deduction: the receipt already applied the vouchers as discounts, and
+  /// subtracting the savings line again would double-count them.
+  ///
+  /// Matched fuzzily because OCR renders `HEMAT` as `HENAT` (M -> N) on the
+  /// same thermal print that mangles `VOUCHER`.
+  bool _isSavingsSummary(String text) {
+    if (_savingsSummary.hasMatch(text)) {
+      return true;
+    }
+    final List<String> tokens =
+        text.toLowerCase().split(RegExp(r'[^a-z]+'));
+    final bool hasHemat = tokens.any(
+        (String t) => t.length >= 4 && _fuzzyMatch(t, 'hemat'));
+    final bool hasAnda = tokens.any(
+        (String t) => t.length >= 3 && _fuzzyMatch(t, 'anda'));
+    return hasHemat && hasAnda;
   }
 
   /// Sum of all tax lines (`PPN`, `PB1`), as a positive number.

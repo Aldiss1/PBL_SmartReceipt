@@ -167,13 +167,13 @@ OCR (Optical Character Recognition) adalah jantung aplikasi. Seluruh prosesnya *
 | 6 | Local contrast (CLAHE) | 8x8 tile, clip 2.5 | selalu (bisa dimatikan) | kontras lokal |
 | 7 | Unsharp mask | `orig + 1.2*(orig - blur)` | blur < 45 | pertajam tepi |
 | 8 | Homography | 4 sudut kertas -> proyektif | jalur retry | koreksi perspektif |
-| 9 | Morphology | opening lalu closing 3x3 | jalur binarisasi | buang speckle |
-| 10 | Despeckle binarisasi | median outlier + hapus komponen gelap kecil | jalur binarisasi | bersihkan bintik sensor/JPEG yang lolos ambang |
+| 9 | Morphology | closing 3x3 selalu; opening 3x3 hanya bila despeckle mati | jalur binarisasi | isi lubang; opening dilewati karena erosi 3x3 menghapus stroke 1-2 px |
+| 10 | Despeckle binarisasi | hapus komponen gelap kecil | jalur binarisasi | bersihkan bintik sensor/JPEG yang lolos ambang |
 
 Komponen penting lain di file ini:
 
 - **`detectInkBounds` / `detectPaperBounds` / `containsReceiptPaper`** - deteksi tepi tinta/kertas untuk crop otomatis dan validasi bahwa struk benar-benar mengisi frame.
-- **`ImagePipelineConfig`** - saklar per tahap; `ImagePipelineConfig.legacy` mematikan semua tahap revisi (dipakai untuk tabel ablasi). Tahap `despeckle` menjalankan `ImageDenoiser.clean` sebelum binarisasi lalu `_removeSmallDarkBlobs` sesudahnya: komponen gelap dengan bounding box <= 6 px dan area <= 24 px dihapus, sedangkan goresan huruf yang panjang tetap dipertahankan.
+- **`ImagePipelineConfig`** - saklar per tahap; `ImagePipelineConfig.legacy` mematikan semua tahap revisi (dipakai untuk tabel ablasi). Tahap `despeckle` menjalankan `_removeSmallDarkBlobs` **sesudah** binarisasi: komponen gelap dengan bounding box <= 6 px dan area <= 24 px dihapus, sedangkan goresan huruf yang panjang tetap dipertahankan. Tidak ada median pra-binarisasi di jalur ini - median 3x3 mengganti tiap piksel stroke 1 px dengan tetangganya yang putih, sehingga menghapus justru teks tipis yang ingin diselamatkan. Saat `despeckle` aktif, morphological *opening* juga dilewati dan hanya *closing* yang jalan.
 - **`ImageQualityReport`** - hasil pengukuran: brightness, blurScore (varians Laplacian), rotasi, `appliedStages`, dan daftar `issues` berbahasa Indonesia yang ditampilkan ke UI.
 - **Penting**: `gaussianBlur` dan `grayscale` bekerja **in-place** - setiap pemakaian harus menyalin dulu via `img.Image.from(...)`, kalau tidak pembandingan "sebelum/sesudah" membandingkan gambar dengan dirinya sendiri.
 

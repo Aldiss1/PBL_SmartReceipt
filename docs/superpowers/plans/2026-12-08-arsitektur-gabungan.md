@@ -268,6 +268,13 @@ git commit -m "feat(ml): inferensi kategori hanya lewat TFLite + kontrak biner, 
 
 ### Task 4: Denoiser median + pembersih bintik di binarisasi
 
+> **Status akhir (11 Des 2026): sebagian dibatalkan.** `image_denoiser.dart`
+> dan `image_denoise_test.dart` dihapus lagi setelah uji perangkat menunjukkan
+> median pra-binarisasi menghapus stroke teks setebal 1-2 px. Yang dipertahankan
+> adalah `_removeSmallDarkBlobs` (despeckle pasca-binarisasi) dan pelewatan
+> morphological *opening* saat despeckle aktif. Detail ada di DOKUMENTASI.md
+> bagian 4.2. Langkah di bawah dibiarkan sebagai catatan sejarah.
+
 **Files:**
 - Create: `smart_receipt/lib/ocr/image_denoiser.dart`
 - Modify: `smart_receipt/lib/ocr/image_quality.dart:663-740` (`prepareBinarized`)

@@ -24,6 +24,12 @@ Hasil akhirnya: **foto struk → CV 12 tahap + uji noise → OCR & parser bersih
 1. `ImageDenoiser` (median despeckle ber-gate outlier) masuk ke pipeline HEAD
    dan dipakai di `prepareBinarized`, plus `_removeSmallDarkBlobs` untuk
    membersihkan bintik sisa binarisasi.
+
+   > **Direvisi saat implementasi:** `ImageDenoiser` dibatalkan. Uji perangkat
+   > membuktikan median 3x3 pra-binarisasi menghapus stroke teks 1-2 px pada
+   > struk pudar - persis kasus yang ingin diselamatkan jalur retry. Yang
+   > dikirim hanya `_removeSmallDarkBlobs` pasca-binarisasi, ditambah
+   > pelewatan morphological *opening* saat despeckle aktif.
 2. Perbaikan parser & corrector dari `raka` masuk **secara aditif**: toleransi
    salah baca `tota[li]`, `disc/0isc`, `kerbali an`, `itern/iter`, prioritas
    stem `alfami` > `alfam`, batas footer setelah item pertama, dan pemisahan

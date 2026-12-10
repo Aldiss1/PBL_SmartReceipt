@@ -11,6 +11,12 @@ __pycache__/
 ML/*.joblib
 ML/.venv/
 ML/.cord_cache/
+
+# Artefak ekspor lokal dan dokumen pendamping (dibuat ulang dari skrip ML,
+# ukurannya puluhan MB). Bukan bagian dari build aplikasi.
+ML/export/
+ML/TFLITE_GUIDE.md
+ML/TFLITE_GUIDE.pdf
 # Set held-out untuk evaluasi OCR (tidak di-commit). Pola diawali `**/` karena
 # set tinggal di `smart_receipt/test_assets/struk/`, bukan di
 # `test_assets/struk/` pada akar repo. Pola lama

@@ -99,6 +99,7 @@ class ParsedItem {
     required this.qty,
     required this.price,
     int? lineTotal,
+    this.confidence,
   }) : lineTotal = lineTotal ?? qty * price;
 
   final String name;
@@ -114,8 +115,23 @@ class ParsedItem {
   /// divide the total evenly would otherwise lose a rupiah.
   final int lineTotal;
 
+  /// ML Kit's recognition confidence for the name line, or null when this parse
+  /// did not run with per-line scores (plain-text fallback path).
+  final double? confidence;
+
+  /// True when the recognizer itself scored this line as unreliable, so the
+  /// name or the numbers may be misread even though the receipt reconciles.
+  bool get needsReadingReview =>
+      confidence != null && confidence! < kLowOcrConfidence;
+
   int get subtotal => lineTotal;
 }
+
+/// Below this ML Kit line confidence an item's name is flagged for review.
+///
+/// Tuned conservatively: clear thermal print scores well above 0.9, so 0.6
+/// only catches lines the recognizer itself struggled with.
+const double kLowOcrConfidence = 0.6;
 
 class _DateParts {
   const _DateParts({required this.year, required this.month, required this.day});
@@ -128,11 +144,21 @@ class _DateParts {
 /// One OCR cell with its horizontal extent. Cells on the same visual row are
 /// sorted by [left] so column order is preserved.
 class _Cell {
-  const _Cell({required this.text, required this.left, required this.right});
+  const _Cell({
+    required this.text,
+    required this.left,
+    required this.right,
+    this.confidence,
+  });
 
   final String text;
   final double left;
   final double right;
+
+  /// ML Kit's recognition confidence for this cell's source line. Null when the
+  /// cell was synthesised by the parser (stitched text, paired amounts) rather
+  /// than read back from the recognizer.
+  final double? confidence;
 }
 
 /// A visual row of the receipt.
@@ -143,6 +169,25 @@ class _Row {
 
   String get text =>
       cells.map((_Cell c) => c.text.trim()).where((String t) => t.isNotEmpty).join(' ');
+
+  /// The confidence of the *worst-read* cell in this row, or null when none of
+  /// the cells carries a score.
+  ///
+  /// The minimum is the honest summary: a product name split across two cells
+  /// is only as reliable as its least reliable half.
+  double? get confidence {
+    double? worst;
+    for (final _Cell c in cells) {
+      final double? v = c.confidence;
+      if (v == null) {
+        continue;
+      }
+      if (worst == null || v < worst) {
+        worst = v;
+      }
+    }
+    return worst;
+  }
 }
 
 /// One plausible reading of an item row's numbers.
@@ -163,10 +208,14 @@ class _ItemCandidate {
 /// A parsed item plus every plausible reading of its numbers, so the parser can
 /// pick the one that makes the receipt add up.
 class _ItemDraft {
-  _ItemDraft(this.name, this.candidates, this.rowIndex);
+  _ItemDraft(this.name, this.candidates, this.rowIndex, {this.confidence});
 
   final String name;
   final List<_ItemCandidate> candidates;
+
+  /// ML Kit confidence of the worst-read cell in the source row, or null when
+  /// the row was synthesised from plain text.
+  final double? confidence;
 
   /// Index of the row this draft came from, so header rows can be told apart
   /// from products.
@@ -611,6 +660,7 @@ class ReceiptParser {
           qty: d.selected.qty,
           price: d.selected.unit,
           lineTotal: d.selected.lineTotal,
+          confidence: d.confidence,
         ),
     ];
 
@@ -746,7 +796,12 @@ class ReceiptParser {
         _Row(<_Cell>[
           for (final OcrLine line in (List<OcrLine>.of(group)
             ..sort((OcrLine a, OcrLine b) => a.left.compareTo(b.left))))
-            _Cell(text: line.text, left: line.left, right: line.right),
+            _Cell(
+              text: line.text,
+              left: line.left,
+              right: line.right,
+              confidence: line.confidence,
+            ),
         ]),
     ];
   }
@@ -888,10 +943,20 @@ class ReceiptParser {
     return <_Row>[
       for (final OcrLine anchor in anchors)
         _Row(<_Cell>[
-          _Cell(text: anchor.text, left: anchor.left, right: anchor.right),
+          _Cell(
+            text: anchor.text,
+            left: anchor.left,
+            right: anchor.right,
+            confidence: anchor.confidence,
+          ),
           for (final OcrLine number in (attached[anchor] ?? <OcrLine>[])
             ..sort((OcrLine a, OcrLine b) => a.left.compareTo(b.left)))
-            _Cell(text: number.text, left: number.left, right: number.right),
+            _Cell(
+              text: number.text,
+              left: number.left,
+              right: number.right,
+              confidence: number.confidence,
+            ),
         ]),
     ];
   }
@@ -1047,7 +1112,12 @@ class ReceiptParser {
   List<_Row> _rowsFromText(List<OcrLine> lines) {    return <_Row>[
       for (final OcrLine line in lines)
         _Row(<_Cell>[
-          _Cell(text: line.text, left: line.left, right: line.right),
+          _Cell(
+            text: line.text,
+            left: line.left,
+            right: line.right,
+            confidence: line.confidence,
+          ),
         ]),
     ];
   }
@@ -1918,7 +1988,12 @@ class ReceiptParser {
     if (candidates.isEmpty) {
       return null;
     }
-    return _ItemDraft(parts.name, candidates, rowIndex);
+    return _ItemDraft(
+      parts.name,
+      candidates,
+      rowIndex,
+      confidence: row.confidence,
+    );
   }
 
   /// True when [draft] is the shop's own header rather than a purchased line.

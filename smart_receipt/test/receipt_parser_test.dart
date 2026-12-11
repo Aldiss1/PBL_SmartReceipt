@@ -1843,4 +1843,62 @@ void main() {
       expect(parsed.itemsTotal - parsed.discountTotal, 86000);
     });
   });
+
+  group('item dengan bacaan OCR meragukan', () {
+    /// Satu nama produk dibaca dengan confidence rendah (0.30), tiga lainnya
+    /// jelas (0.95). Semua angka masuk akal dan totalnya cocok, sehingga satu-
+    /// satunya alasan untuk menandai item pertama adalah confidence OCR-nya.
+    final OcrRawResult raw = OcrRawResult(
+      lines: <OcrLine>[
+        OcrLine(
+          text: 'NU/FNLY CLN PRTC3#1S',
+          left: 15,
+          top: 368,
+          right: 228,
+          bottom: 396,
+          confidence: 0.30,
+        ),
+        OcrLine(text: '1 18800', left: 284, top: 368, right: 360, bottom: 395, confidence: 0.95),
+        OcrLine(text: '18.800', left: 408, top: 365, right: 470, bottom: 391, confidence: 0.95),
+        OcrLine(text: 'IDM F/T ZPLY 3X180', left: 19, top: 512, right: 229, bottom: 538, confidence: 0.95),
+        OcrLine(text: '1 24500', left: 284, top: 510, right: 359, bottom: 538, confidence: 0.95),
+        OcrLine(text: '24.500', left: 408, top: 514, right: 472, bottom: 535, confidence: 0.95),
+        OcrLine(text: 'TOTAL', left: 202, top: 649, right: 357, bottom: 679, confidence: 0.95),
+        OcrLine(text: '43300', left: 406, top: 654, right: 471, bottom: 676, confidence: 0.95),
+      ],
+      fullText: '(lihat kotak)',
+    );
+
+    late ParsedReceipt parsed;
+    setUpAll(() => parsed = ReceiptParser().parse(raw));
+
+    test('confidence baris nama sampai ke item', () {
+      expect(parsed.items, hasLength(2));
+      expect(parsed.items.first.confidence, 0.30);
+      expect(parsed.items.last.confidence, 0.95);
+    });
+
+    test('item di bawah ambang ditandai perlu periksa bacaan', () {
+      expect(parsed.items.first.needsReadingReview, isTrue);
+      expect(parsed.items.last.needsReadingReview, isFalse);
+    });
+
+    test('item tanpa sumber confidence tidak ditandai', () {
+      // Jalur teks polos tidak membawa confidence: tidak boleh ditandai
+      // hanya karena tidak terukur.
+      final ParsedReceipt plain = ReceiptParser().parse(
+        OcrRawResult(
+          lines: const <OcrLine>[
+            OcrLine(text: 'SABUN 85G', left: 0, top: 0, right: 100, bottom: 18),
+            OcrLine(text: '1 5000', left: 0, top: 20, right: 100, bottom: 38),
+            OcrLine(text: 'TOTAL', left: 0, top: 40, right: 100, bottom: 58),
+            OcrLine(text: '5000', left: 0, top: 60, right: 100, bottom: 78),
+          ],
+          fullText: 'SABUN 85G\n1 5000\nTOTAL\n5000',
+        ),
+      );
+      expect(plain.items.single.confidence, isNull);
+      expect(plain.items.single.needsReadingReview, isFalse);
+    });
+  });
 }

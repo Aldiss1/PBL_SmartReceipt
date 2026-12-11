@@ -105,4 +105,52 @@ void main() {
     expect(find.text('Transportasi'), findsNothing);
     expect(find.text('Perlu dicek'), findsOneWidget);
   });
+
+  testWidgets('item dengan confidence OCR rendah ditandai bacaan meragukan',
+      (WidgetTester t) async {
+    // Dua item: nama pertama dibaca OCR dengan confidence 0.30, kedua 0.95.
+    // Angka dan total sengaja konsisten supaya satu-satunya sumber penanda
+    // adalah confidence bacaan.
+    final OcrRawResult raw = OcrRawResult(
+      lines: <OcrLine>[
+        OcrLine(
+          text: 'NU/FNLY CLN PRTC3#1S',
+          left: 0,
+          top: 0,
+          right: 300,
+          bottom: 18,
+          confidence: 0.30,
+        ),
+        OcrLine(text: '1 18800', left: 300, top: 0, right: 400, bottom: 18, confidence: 0.95),
+        OcrLine(text: '18.800', left: 400, top: 0, right: 500, bottom: 18, confidence: 0.95),
+        OcrLine(text: 'IDM F/T ZPLY', left: 0, top: 40, right: 300, bottom: 58, confidence: 0.95),
+        OcrLine(text: '1 24500', left: 300, top: 40, right: 400, bottom: 58, confidence: 0.95),
+        OcrLine(text: '24.500', left: 400, top: 40, right: 500, bottom: 58, confidence: 0.95),
+        OcrLine(text: 'TOTAL', left: 0, top: 80, right: 300, bottom: 98, confidence: 0.95),
+        OcrLine(text: '43300', left: 400, top: 80, right: 500, bottom: 98, confidence: 0.95),
+      ],
+      fullText: '(lihat kotak)',
+    );
+    final OcrScanResult scan = OcrScanResult(
+      sourcePath: '/tmp/none.jpg',
+      quality: const ImageQualityReport(
+        brightness: 200,
+        blurScore: 500,
+        rotationDegrees: 0,
+        width: 600,
+        height: 900,
+        preparedPath: '/tmp/prepared.jpg',
+      ),
+      raw: raw,
+      parsed: ReceiptParser().parse(raw),
+    );
+
+    await t.pumpWidget(
+      MaterialApp(home: ReviewTransactionScreen(scan: scan, predictions: const <ItemPrediction>[])),
+    );
+    await t.pumpAndSettle();
+
+    expect(find.text('Bacaan meragukan'), findsOneWidget);
+    expect(find.text('Perlu dicek'), findsNothing);
+  });
 }

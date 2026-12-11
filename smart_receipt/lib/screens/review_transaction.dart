@@ -106,6 +106,11 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
     _initFromScan(widget.scan!);
   }
 
+  /// Per item: true when the recognizer itself scored the source line as
+  /// unreliable (`needsReadingReview`). Cleared once the user edits the item,
+  /// because reviewing it is exactly what the flag asks for.
+  late List<bool> _readingReview;
+
   /// Loads an already-saved receipt for editing.
   void _initFromReceipt(db.Receipt receipt) {
     _store = receipt.storeName;
@@ -121,6 +126,7 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
         ),
     ];
     _predictions = List<ItemPrediction?>.filled(_items.length, null);
+    _readingReview = List<bool>.filled(_items.length, false);
   }
 
   /// Prefills the editable items from the parsed receipt and the predictions.
@@ -132,6 +138,7 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
     final List<ParsedItem> parsedItems = scan.parsed.items;
     _items = <TransactionItem>[];
     _predictions = <ItemPrediction?>[];
+    _readingReview = <bool>[];
     for (int i = 0; i < parsedItems.length; i++) {
       final ParsedItem p = parsedItems[i];
       final ItemPrediction? prediction =
@@ -147,6 +154,7 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
         ),
       );
       _predictions.add(prediction);
+      _readingReview.add(p.needsReadingReview);
     }
   }
 
@@ -242,7 +250,12 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
     if (updated == null || !mounted) {
       return;
     }
-    setState(() => _items[index] = updated);
+    setState(() {
+      _items[index] = updated;
+      // The flag exists to prompt exactly this edit; a reviewed item is no
+      // longer doubtful even though its line confidence stays low.
+      _readingReview[index] = false;
+    });
   }
 
   void _removeItem(int index) {
@@ -250,6 +263,9 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
       _items.removeAt(index);
       if (index < _predictions.length) {
         _predictions.removeAt(index);
+      }
+      if (index < _readingReview.length) {
+        _readingReview.removeAt(index);
       }
     });
   }
@@ -309,6 +325,8 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
                         item: _items[i],
                         needsReview: i < _predictions.length &&
                             (_predictions[i]?.needsReview ?? false),
+                        readingReview:
+                            i < _readingReview.length && _readingReview[i],
                         onEdit: () => _editItem(i),
                         onCategoryTap: () => _editCategory(i),
                         onDelete: () => _removeItem(i),
@@ -660,6 +678,7 @@ class _ItemCard extends StatelessWidget {
   const _ItemCard({
     required this.item,
     required this.needsReview,
+    required this.readingReview,
     required this.onEdit,
     required this.onCategoryTap,
     required this.onDelete,
@@ -669,6 +688,10 @@ class _ItemCard extends StatelessWidget {
 
   /// True when the classifier flagged this item's category as unreliable.
   final bool needsReview;
+
+  /// True when the recognizer scored the source line as unreliable, so the
+  /// name or numbers may be misread even though the receipt reconciles.
+  final bool readingReview;
 
   /// Tapping the card opens the item editor (name, qty, price, category).
   final VoidCallback onEdit;
@@ -748,6 +771,27 @@ class _ItemCard extends StatelessWidget {
                               dense: true,
                             ),
                           ),
+                          if (readingReview) ...<Widget>[
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 12,
+                              color: AppColors.red,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Bacaan meragukan',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.red,
+                                ),
+                              ),
+                            ),
+                          ],
                           if (needsReview) ...<Widget>[
                             const SizedBox(width: 8),
                             Icon(

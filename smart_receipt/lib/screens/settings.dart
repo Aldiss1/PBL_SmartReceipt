@@ -93,11 +93,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           title: 'Tentang Aplikasi',
                           trailingText: '1.0.0',
                         ),
-                        const _Divider(),
-                        const _LinkTile(
-                          icon: Icons.help_outline,
-                          title: 'Bantuan & Dukungan',
-                        ),
                       ],
                     ),
                   ],

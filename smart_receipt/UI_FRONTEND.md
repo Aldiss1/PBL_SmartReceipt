@@ -444,7 +444,7 @@ Semua penyaringan terjadi di memori atas `ReceiptProvider.receipts`; tidak ada q
 - `_ProfileCard` — avatar inisial "R", nama, email, chevron.
 - `_SettingsGroup` — grup berjudul yang membungkus `_LinkTile` / `_SwitchTile` dengan `_Divider` bergeser 64 px.
 - Grup "Preferensi": switch "Mode Gelap" terhubung langsung ke `themeController`; baris "Mata Uang" dan "Bahasa" hanya teks statis yang menampilkan nilai aktifnya (`IDR (Rp)`, `Indonesia`).
-- Grup "Lainnya": "Tentang Aplikasi" (versi 1.0.0) dan "Bantuan & Dukungan".
+- Grup "Lainnya": hanya "Tentang Aplikasi" (versi 1.0.0). Baris "Bantuan & Dukungan" dihapus karena tidak punya aksi maupun tujuan.
 - `_LinkTile` tidak menggambar chevron dan tidak punya `onTap`: semua baris di Pengaturan memang tidak membuka apa pun, jadi panah "›" hanya akan menjanjikan aksi yang tidak terjadi.
 - Grup "Data & Machine Learning" sudah dihapus, termasuk baris "Kategori & Label", "Kelola Dataset", dan "Latih Ulang Model". Koreksi kategori tetap direkam `CorrectionTrainingService` saat pengguna memperbaiki kategori di layar Review; yang hilang hanya UI untuk melihat jumlahnya di Pengaturan.
 
@@ -621,7 +621,7 @@ Hal-hal yang perlu diketahui sebelum mengubah UI:
 1. **Warna hardcoded di beberapa tempat.** `_RawTextCard` (OCR), `_StoreSummary` dan `_NoItemsCard` (Klasifikasi), serta `_EmptyItemsNotice` (Review) memakai `Colors.white` sehingga tetap putih di dark mode. Beberapa warna lain juga hardcoded: `#3A2A00` (teks di atas oranye), `#C7CBD6` (teks viewfinder), `#8A93A8` (ikon langkah OCR).
 2. **`AppStatusBar` tidak menggambar apa pun.** Kelas ini hanya placeholder; status bar asli ditangani OS. Parameter `time` tidak pernah dipakai.
 3. **Duplikasi widget.** `_CategoryCard`/`_CategoryRow`/`_CategoryBar` ada di Beranda dan Analisis dengan kode hampir identik; `_StatCard` dan `_MiniStat` juga mirip. Belum diekstrak ke `widgets/`.
-4. **Aksi yang belum berfungsi:** "Tentang Aplikasi", "Bantuan & Dukungan", serta baris "Mata Uang" dan "Bahasa" di grup Preferensi.
+4. **Aksi yang belum berfungsi:** "Tentang Aplikasi", serta baris "Mata Uang" dan "Bahasa" di grup Preferensi. Semuanya tampil sebagai baris statis tanpa chevron, jadi tidak terlihat bisa diketuk.
 5. **Dependensi tidak terpakai:** `fl_chart`, `intl`, dan `cupertino_icons` ada di `pubspec.yaml` tetapi tidak diimpor di `lib/`.
 6. **Route `'/scan'`** terdaftar di `main.dart` tetapi tidak pernah dipakai; semua scan lewat `openScan()`.
 7. **Satu transisi tidak konsisten:** OCR → Klasifikasi memakai `MaterialPageRoute`, layar lain memakai `appRoute()`.

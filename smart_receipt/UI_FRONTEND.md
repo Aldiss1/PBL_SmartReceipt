@@ -443,8 +443,9 @@ Semua penyaringan terjadi di memori atas `ReceiptProvider.receipts`; tidak ada q
 
 - `_ProfileCard` — avatar inisial "R", nama, email, chevron.
 - `_SettingsGroup` — grup berjudul yang membungkus `_LinkTile` / `_SwitchTile` dengan `_Divider` bergeser 64 px.
-- Grup "Preferensi": switch "Mode Gelap" terhubung langsung ke `themeController`; baris "Mata Uang" dan "Bahasa" hanya teks statis tanpa aksi dan tanpa chevron (`_LinkTile(showChevron: false)`), karena chevron adalah penanda bahwa sebuah baris membuka sesuatu.
+- Grup "Preferensi": switch "Mode Gelap" terhubung langsung ke `themeController`; baris "Mata Uang" dan "Bahasa" hanya teks statis yang menampilkan nilai aktifnya (`IDR (Rp)`, `Indonesia`).
 - Grup "Lainnya": "Tentang Aplikasi" (versi 1.0.0) dan "Bantuan & Dukungan".
+- `_LinkTile` tidak menggambar chevron dan tidak punya `onTap`: semua baris di Pengaturan memang tidak membuka apa pun, jadi panah "›" hanya akan menjanjikan aksi yang tidak terjadi.
 - Grup "Data & Machine Learning" sudah dihapus, termasuk baris "Kategori & Label", "Kelola Dataset", dan "Latih Ulang Model". Koreksi kategori tetap direkam `CorrectionTrainingService` saat pengguna memperbaiki kategori di layar Review; yang hilang hanya UI untuk melihat jumlahnya di Pengaturan.
 
 ### 7.13 Empty State (`empty_state.dart`)

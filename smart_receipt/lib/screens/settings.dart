@@ -75,14 +75,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           icon: Icons.payments_outlined,
                           title: 'Mata Uang',
                           trailingText: 'IDR (Rp)',
-                          showChevron: false,
                         ),
                         const _Divider(),
                         const _LinkTile(
                           icon: Icons.language_outlined,
                           title: 'Bahasa',
                           trailingText: 'Indonesia',
-                          showChevron: false,
                         ),
                       ],
                     ),
@@ -222,21 +220,21 @@ class _Divider extends StatelessWidget {
   }
 }
 
+/// A settings row: icon, title, optional current value.
+///
+/// No chevron and no tap target. Every row that used this widget either opens
+/// a screen that does not exist yet or cannot be changed at all, so the chevron
+/// promised an action that never happened.
 class _LinkTile extends StatelessWidget {
   const _LinkTile({
     required this.icon,
     required this.title,
     this.trailingText,
-    this.showChevron = true,
   });
 
   final IconData icon;
   final String title;
   final String? trailingText;
-
-  /// Whether to draw the trailing chevron. Rows that cannot be tapped must not
-  /// show one: a chevron is the app's signal for "opens something".
-  final bool showChevron;
 
   @override
   Widget build(BuildContext context) {
@@ -267,14 +265,6 @@ class _LinkTile extends StatelessWidget {
               trailingText!,
               style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
             ),
-          if (showChevron) ...<Widget>[
-            const SizedBox(width: 6),
-            Icon(
-              Icons.chevron_right,
-              size: 20,
-              color: AppColors.textMuted,
-            ),
-          ],
         ],
       ),
     );

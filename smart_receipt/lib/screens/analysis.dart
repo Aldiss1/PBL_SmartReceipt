@@ -3,14 +3,12 @@ import 'package:provider/provider.dart';
 
 import '../theme/app_colors.dart';
 import '../navigation/app_nav.dart';
-import '../navigation/app_route.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/charts.dart';
 import '../models/models.dart';
 import '../models/receipt_model.dart' as db;
 import '../providers/receipt_provider.dart';
 import '../services/spending_analytics.dart';
-import 'spending_prediction.dart';
 import '../theme/theme_controller.dart';
 
 /// Screen 9 - Analysis.
@@ -74,13 +72,6 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
                     _CategoryCard(categories: categories),
                     const SizedBox(height: 16),
                     _TrendCard(series: provider.monthlyTotals),
-                    const SizedBox(height: 16),
-                    _PredictionCta(
-                      onTap: () => Navigator.push(
-                        context,
-                        appRoute(const SpendingPredictionScreen()),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -684,60 +675,3 @@ class _TrendCard extends StatelessWidget {
     );
   }
 }
-
-class _PredictionCta extends StatelessWidget {
-  const _PredictionCta({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.promoBg,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: <Widget>[
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: AppColors.orange,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(Icons.insights, size: 24, color: AppColors.bg),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      'Prediksi Bulan Depan',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textDark,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      'Estimasi dengan Linear Regression',
-                      style: TextStyle(fontSize: 10.5, color: AppColors.textMuted),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right, size: 20, color: AppColors.amber),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-

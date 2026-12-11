@@ -429,7 +429,7 @@ Semua penyaringan terjadi di memori atas `ReceiptProvider.receipts`; tidak ada q
 - `_CategoryCard` + `_CategoryBar` — bar distribusi per kategori.
 - `_ModelEvaluationCard` — metrik nyata dari `ModelEvaluator`: akurasi, precision, recall, F1, macro F1, jumlah data uji dalam `_MetricTile` (grid 3 kolom), lalu `_ConfusionMatrixView` yang bisa di-scroll horizontal dengan `_MatrixCell` (heatmap 26×26, diagonal hijau).
 - `_TrendCard` — `TrendLineChart` 6 bulan, atau teks kosong bila belum ada data.
-- `_PredictionCta` — kartu ajakan ke layar prediksi.
+- Tidak ada lagi kartu ajakan ke layar prediksi. `spending_prediction.dart` masih ada dan masih bisa dirender, tetapi sudah tidak bisa dibuka dari mana pun di aplikasi.
 
 ### 7.11 Prediksi (`spending_prediction.dart`)
 

@@ -62,7 +62,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const _ProfileCard(),
                     const SizedBox(height: 20),
                     _SettingsGroup(
-                      title: 'Preferensi',
                       children: <Widget>[
                         _SwitchTile(
                           icon: Icons.dark_mode_outlined,
@@ -82,12 +81,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           title: 'Bahasa',
                           trailingText: 'Indonesia',
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    _SettingsGroup(
-                      title: 'Lainnya',
-                      children: <Widget>[
+                        const _Divider(),
                         const _LinkTile(
                           icon: Icons.info_outline,
                           title: 'Tentang Aplikasi',
@@ -166,39 +160,20 @@ class _ProfileCard extends StatelessWidget {
   }
 }
 
+/// Rounded card that groups the settings rows, with a hairline between them.
 class _SettingsGroup extends StatelessWidget {
-  const _SettingsGroup({this.title, required this.children});
+  const _SettingsGroup({required this.children});
 
-  final String? title;
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        if (title != null) ...<Widget>[
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 10),
-            child: Text(
-              title!,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.4,
-                color: AppColors.textLabel,
-              ),
-            ),
-          ),
-        ],
-        Container(
-          decoration: BoxDecoration(
-            color: AppColors.card,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Column(children: children),
-        ),
-      ],
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(children: children),
     );
   }
 }

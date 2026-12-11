@@ -442,11 +442,11 @@ Semua penyaringan terjadi di memori atas `ReceiptProvider.receipts`; tidak ada q
 ### 7.12 Pengaturan (`settings.dart`)
 
 - `_ProfileCard` — avatar inisial "R", nama, email, chevron.
-- `_SettingsGroup` — grup berjudul yang membungkus `_LinkTile` / `_SwitchTile` dengan `_Divider` bergeser 64 px.
-- Grup "Preferensi": switch "Mode Gelap" terhubung langsung ke `themeController`; baris "Mata Uang" dan "Bahasa" hanya teks statis yang menampilkan nilai aktifnya (`IDR (Rp)`, `Indonesia`).
-- Grup "Lainnya": hanya "Tentang Aplikasi" (versi 1.0.0). Baris "Bantuan & Dukungan" dihapus karena tidak punya aksi maupun tujuan.
+- `_SettingsGroup` — kartu bersudut 18 px tanpa judul, membungkus `_LinkTile` / `_SwitchTile` dengan `_Divider` bergeser 64 px.
+- Satu kartu berisi empat baris, berurutan: switch "Mode Gelap" (terhubung ke `themeController`), "Mata Uang" (`IDR (Rp)`), "Bahasa" (`Indonesia`), dan "Tentang Aplikasi" (`1.0.0`).
 - `_LinkTile` tidak menggambar chevron dan tidak punya `onTap`: semua baris di Pengaturan memang tidak membuka apa pun, jadi panah "›" hanya akan menjanjikan aksi yang tidak terjadi.
 - Grup "Data & Machine Learning" sudah dihapus, termasuk baris "Kategori & Label", "Kelola Dataset", dan "Latih Ulang Model". Koreksi kategori tetap direkam `CorrectionTrainingService` saat pengguna memperbaiki kategori di layar Review; yang hilang hanya UI untuk melihat jumlahnya di Pengaturan.
+- Baris "Bantuan & Dukungan" dihapus karena tidak punya aksi maupun tujuan.
 
 ### 7.13 Empty State (`empty_state.dart`)
 

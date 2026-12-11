@@ -443,10 +443,9 @@ Semua penyaringan terjadi di memori atas `ReceiptProvider.receipts`; tidak ada q
 
 - `_ProfileCard` — avatar inisial "R", nama, email, chevron.
 - `_SettingsGroup` — grup berjudul yang membungkus `_LinkTile` / `_SwitchTile` dengan `_Divider` bergeser 64 px.
-- Switch "Mode Gelap" terhubung langsung ke `themeController`; switch "Notifikasi" hanya state lokal.
-- Baris "Kelola Dataset" dan "Latih Ulang Model" menampilkan jumlah koreksi nyata dari `CorrectionTrainingService` dan membuka bottom sheet informasi (`_showInfoSheet`).
-- Baris "Keluar" bergaya danger (merah) dan belum punya aksi.
-- Tidak ada baris "Mata Uang" maupun "Bahasa": aplikasi memformat semua nominal sebagai Rupiah dan seluruh teksnya berbahasa Indonesia, jadi kedua baris itu dulu hanya tampak aktif tanpa melakukan apa pun dan sudah dihapus.
+- Grup "Preferensi": switch "Mode Gelap" terhubung langsung ke `themeController`; baris "Mata Uang" dan "Bahasa" hanya teks statis tanpa aksi.
+- Grup "Lainnya": "Tentang Aplikasi" (versi 1.0.0) dan "Bantuan & Dukungan".
+- Grup "Data & Machine Learning" sudah dihapus, termasuk baris "Kategori & Label", "Kelola Dataset", dan "Latih Ulang Model". Koreksi kategori tetap direkam `CorrectionTrainingService` saat pengguna memperbaiki kategori di layar Review; yang hilang hanya UI untuk melihat jumlahnya di Pengaturan.
 
 ### 7.13 Empty State (`empty_state.dart`)
 
@@ -621,7 +620,7 @@ Hal-hal yang perlu diketahui sebelum mengubah UI:
 1. **Warna hardcoded di beberapa tempat.** `_RawTextCard` (OCR), `_StoreSummary` dan `_NoItemsCard` (Klasifikasi), serta `_EmptyItemsNotice` (Review) memakai `Colors.white` sehingga tetap putih di dark mode. Beberapa warna lain juga hardcoded: `#3A2A00` (teks di atas oranye), `#C7CBD6` (teks viewfinder), `#8A93A8` (ikon langkah OCR).
 2. **`AppStatusBar` tidak menggambar apa pun.** Kelas ini hanya placeholder; status bar asli ditangani OS. Parameter `time` tidak pernah dipakai.
 3. **Duplikasi widget.** `_CategoryCard`/`_CategoryRow`/`_CategoryBar` ada di Beranda dan Analisis dengan kode hampir identik; `_StatCard` dan `_MiniStat` juga mirip. Belum diekstrak ke `widgets/`.
-4. **Aksi yang belum berfungsi:** "Keluar", "Kategori & Label", "Tentang Aplikasi", "Bantuan & Dukungan", dan switch Notifikasi (hanya state lokal).
+4. **Aksi yang belum berfungsi:** "Tentang Aplikasi", "Bantuan & Dukungan", serta baris "Mata Uang" dan "Bahasa" di grup Preferensi.
 5. **Dependensi tidak terpakai:** `fl_chart`, `intl`, dan `cupertino_icons` ada di `pubspec.yaml` tetapi tidak diimpor di `lib/`.
 6. **Route `'/scan'`** terdaftar di `main.dart` tetapi tidak pernah dipakai; semua scan lewat `openScan()`.
 7. **Satu transisi tidak konsisten:** OCR → Klasifikasi memakai `MaterialPageRoute`, layar lain memakai `appRoute()`.

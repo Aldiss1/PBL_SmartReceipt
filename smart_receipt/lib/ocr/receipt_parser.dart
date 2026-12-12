@@ -17,10 +17,15 @@ class ParsedReceipt {
     this.source = 'teks',
     List<String>? rowDump,
     List<String>? warnings,
+    List<String>? candidateSources,
+    List<int>? candidateScores,
+    this.rejectedWithoutNumbers = 0,
   })  : itemsTotal = itemsTotal ??
             items.fold<int>(0, (int sum, ParsedItem i) => sum + i.subtotal),
         rowDump = rowDump ?? const <String>[],
-        warnings = warnings ?? const <String>[];
+        warnings = warnings ?? const <String>[],
+        candidateSources = candidateSources ?? <String>[],
+        candidateScores = candidateScores ?? <int>[];
 
   /// Merchant name.
   final String store;
@@ -62,6 +67,25 @@ class ParsedReceipt {
   /// Non-fatal problems worth surfacing to the user.
   final List<String> warnings;
 
+  /// Diagnostics: the reconstruction source of every candidate built this
+  /// parse, in the same order as [candidateScores]. Filled only on the
+  /// winning [ParsedReceipt]; empty on non-winners and on results built
+  /// outside [ReceiptParser.parse].
+  final List<String> candidateSources;
+
+  /// Diagnostics: `ReceiptParser.scoreOf` of every candidate built this
+  /// parse, index-aligned with [candidateSources].
+  final List<int> candidateScores;
+
+  /// Diagnostics: how many OCR lines this reconstruction's item scan rejected
+  /// solely because the line had a plausible name but no number
+  /// (`parts.numbers.isEmpty` in `_readItem`).
+  ///
+  /// The counter is reset at the start of every candidate's row pass and
+  /// reported from the winning candidate, so the value is a deterministic
+  /// function of the [OcrRawResult].
+  final int rejectedWithoutNumbers;
+
   /// `total - itemsTotal`. Zero when the items add up to the printed total;
   /// negative for discounts, positive when the parser missed something.
   int get difference => total - itemsTotal;
@@ -75,6 +99,7 @@ class ParsedItem {
     required this.qty,
     required this.price,
     int? lineTotal,
+    this.confidence,
   }) : lineTotal = lineTotal ?? qty * price;
 
   final String name;
@@ -90,8 +115,23 @@ class ParsedItem {
   /// divide the total evenly would otherwise lose a rupiah.
   final int lineTotal;
 
+  /// ML Kit's recognition confidence for the name line, or null when this parse
+  /// did not run with per-line scores (plain-text fallback path).
+  final double? confidence;
+
+  /// True when the recognizer itself scored this line as unreliable, so the
+  /// name or the numbers may be misread even though the receipt reconciles.
+  bool get needsReadingReview =>
+      confidence != null && confidence! < kLowOcrConfidence;
+
   int get subtotal => lineTotal;
 }
+
+/// Below this ML Kit line confidence an item's name is flagged for review.
+///
+/// Tuned conservatively: clear thermal print scores well above 0.9, so 0.6
+/// only catches lines the recognizer itself struggled with.
+const double kLowOcrConfidence = 0.6;
 
 class _DateParts {
   const _DateParts({required this.year, required this.month, required this.day});
@@ -104,11 +144,21 @@ class _DateParts {
 /// One OCR cell with its horizontal extent. Cells on the same visual row are
 /// sorted by [left] so column order is preserved.
 class _Cell {
-  const _Cell({required this.text, required this.left, required this.right});
+  const _Cell({
+    required this.text,
+    required this.left,
+    required this.right,
+    this.confidence,
+  });
 
   final String text;
   final double left;
   final double right;
+
+  /// ML Kit's recognition confidence for this cell's source line. Null when the
+  /// cell was synthesised by the parser (stitched text, paired amounts) rather
+  /// than read back from the recognizer.
+  final double? confidence;
 }
 
 /// A visual row of the receipt.
@@ -119,6 +169,25 @@ class _Row {
 
   String get text =>
       cells.map((_Cell c) => c.text.trim()).where((String t) => t.isNotEmpty).join(' ');
+
+  /// The confidence of the *worst-read* cell in this row, or null when none of
+  /// the cells carries a score.
+  ///
+  /// The minimum is the honest summary: a product name split across two cells
+  /// is only as reliable as its least reliable half.
+  double? get confidence {
+    double? worst;
+    for (final _Cell c in cells) {
+      final double? v = c.confidence;
+      if (v == null) {
+        continue;
+      }
+      if (worst == null || v < worst) {
+        worst = v;
+      }
+    }
+    return worst;
+  }
 }
 
 /// One plausible reading of an item row's numbers.
@@ -139,10 +208,14 @@ class _ItemCandidate {
 /// A parsed item plus every plausible reading of its numbers, so the parser can
 /// pick the one that makes the receipt add up.
 class _ItemDraft {
-  _ItemDraft(this.name, this.candidates, this.rowIndex);
+  _ItemDraft(this.name, this.candidates, this.rowIndex, {this.confidence});
 
   final String name;
   final List<_ItemCandidate> candidates;
+
+  /// ML Kit confidence of the worst-read cell in the source row, or null when
+  /// the row was synthesised from plain text.
+  final double? confidence;
 
   /// Index of the row this draft came from, so header rows can be told apart
   /// from products.
@@ -170,19 +243,31 @@ class _ItemDraft {
 ///      being attached to the wrong item.
 class ReceiptParser {
   // ---------------------------------------------------------------------------
+  // Diagnostics counter
+  // ---------------------------------------------------------------------------
+
+  /// Lines rejected by [_readItem] for `numbers.isEmpty` during the current
+  /// candidate's row pass. Reset at the start of every [_parseRows] call and
+  /// frozen into that candidate's [ParsedReceipt.rejectedWithoutNumbers], so
+  /// the winning candidate reports its own deterministic count.
+  int _rejectedWithoutNumbers = 0;
+
+  // ---------------------------------------------------------------------------
   // Vocabulary
   // ---------------------------------------------------------------------------
 
   /// Words that mark a line as a total/summary rather than a purchased item.
   static final RegExp _totalWords = RegExp(
-    r'\b(grand\s*total|total\s*bayar|total|jumlah|sub\s*total|subtotal|'
+    r'\b(grand\s*t[o0]ta[li]|t[o0]ta[li]\s*bayar|t[o0]ta[li]\s*belanja|'
+    r't[o0]ta[li]|jumlah|'
+    r'sub\s*t[o0]ta[li]|subtotal|'
     r'tagihan|amount\s*due)\b',
     caseSensitive: false,
   );
 
   /// `SUB TOTAL` must never win over `TOTAL`.
   static final RegExp _subtotalWords = RegExp(
-    r'\b(sub\s*total|subtotal|sub\s*t[o0]t\s*a\s*l)\b',
+    r'\b(sub\s*t[o0]ta[li]|subtotal|sub\s*t[o0]t\s*a\s*l)\b',
     caseSensitive: false,
   );
 
@@ -222,20 +307,20 @@ class ReceiptParser {
   /// Savings summaries that restate a discount already counted above, e.g.
   /// `ANDA HEMAT : 1,300`. Counting them would double the discount.
   static final RegExp _savingsSummary = RegExp(
-    r'(anda|total)\s*hemat|harga\s*jual',
+    r'(anda|t[o0]ta[li])\s*hemat|harga\s*jual',
     caseSensitive: false,
   );
 
   /// Lines that indicate item/unit count rather than monetary total.
   /// E.g. `TOTAL ITEM : 2`, `TOTAL QTY : 3`, `TOTAL BARANG : 4`.
   static final RegExp _itemCountWords = RegExp(
-    r'\b(item|items|qty|kuantitas|pcs|barang|kupon|poin|point)\b',
+    r'\b(item|items|itern|iter|iten|qty|kuantitas|pcs|barang|kupon|poin|point)\b',
     caseSensitive: false,
   );
 
   /// Change/kembalian lines that might follow or contain the word 'total'.
   static final RegExp _changeWords = RegExp(
-    r'\b(kembali|kembalian|change|kembaliannya)\b',
+    r'\b(kembali\s*an|kerbali\s*an|kembali|kembalian|kerbali|change|kembaliannya)\b',
     caseSensitive: false,
   );
 
@@ -255,17 +340,22 @@ class ReceiptParser {
   /// also reject products that merely contain the word, such as
   /// `SABUN LIFEBUOY TOTAL CARE`.
   static final RegExp _noiseWords = RegExp(
-    r'\b(kembali|kembalian|change|tunai|cash|tendered|tender|debit|kredit|kartu|'
+    r'\b(kembali\s*an|kerbali\s*an|kembali|kembalian|kerbali|change|tunai|cash|'
+    r'tendered|tender|debit|kredit|kartu|'
     r'qris|gopay|go-?pay|'
     r'ovo|dana|shopeepay|linkaja|bca|mandiri|bri|bni|cimb|permata|edc|'
-    r'ppn|pajak|tax|pb\s*1|pbi|diskon|discount|disc|potongan|hemat|'
+    r'ppn|dpp|pajak|tax|pb\s*1|pbi|diskon|discount|disc|0isc|potongan|hemat|'
     r'voucher|kupon|coupon|service|svc|suc\s*chg|poin|point|saldo|sisa|bayar|pembayaran|'
     r'visa|mastercard|master\s*card|cc\.|card|other|'
     r'resto|restoran|rest|service\s*charge|'
     r'harga\s*jual|anda\s*hemat|terima\s*kasih|terimakasih|npwp|'
     r'lunas|dikembalikan|dibeli|'
     r'kasir|npk|struk|nota|invoice|kwitansi|tanggal|jam|waktu|telp|tel|'
-    r'fax|phone|jl\.?|jalan|persero|layanan|konsumen|call|sms|email|www)\b',
+    r'fax|phone|jl\.?|jalan|persero|layanan|konsumen|call|sms|email|www|'
+    // Alamat toko: baris `..., KOTA MALANG, 65141` punya banyak huruf dan
+    // angka akhir (kode pos), jadi lolos semua uji produk. Penanda wilayah
+    // membuatnya jelas bukan produk yang dibeli.
+    r'kota|kabupaten|kecamatan|kelurahan)\b',
     caseSensitive: false,
   );
 
@@ -297,8 +387,8 @@ class ReceiptParser {
   /// names in [_knownMerchants] fail.
   static const Map<String, String> _merchantStems = <String, String>{
     'indomar': 'Indomaret',
-    'alfam': 'Alfamart',
     'alfami': 'Alfamidi',
+    'alfam': 'Alfamart',
     'lawson': 'Lawson',
     'circle k': 'Circle K',
     'familymart': 'FamilyMart',
@@ -432,7 +522,12 @@ class ReceiptParser {
       // the receipt's table layout.
       return b.source == 'geometri' ? 1 : -1;
     });
-    return candidates.first;
+    // Read-only diagnostics: describe every candidate on the winner. This must
+    // not influence selection — it only observes.
+    final ParsedReceipt best = candidates.first
+      ..candidateSources.addAll(<String>[for (final ParsedReceipt c in candidates) c.source])
+      ..candidateScores.addAll(<int>[for (final ParsedReceipt c in candidates) scoreOf(c)]);
+    return best;
   }
 
   /// True when the parsed items account for the printed total.
@@ -468,10 +563,16 @@ class ReceiptParser {
           (p.total + p.discountTotal - p.taxTotal - p.itemsTotal).abs();
       final int gapInclusive =
           (p.total + p.discountTotal - p.itemsTotal).abs();
-      if (gap <= 1 || gapInclusive <= 1) {
-        score += 100;
-      } else if (gap <= 100 || gapInclusive <= 100) {
-        score += 10;
+      // A parse with no items cannot reconcile: with `itemsTotal == 0` the gap
+      // is zero for the trivial reason that nothing was compared, so the bonus
+      // would reward a candidate that found no products at all and let it beat
+      // one that did (the `valc_05` failure).
+      if (p.items.isNotEmpty) {
+        if (gap <= 1 || gapInclusive <= 1) {
+          score += 100;
+        } else if (gap <= 100 || gapInclusive <= 100) {
+          score += 10;
+        }
       }
       // A printed total smaller than the tax line is impossible under either
       // model: it means the summary amounts were paired with the wrong
@@ -496,6 +597,10 @@ class ReceiptParser {
   }
 
   ParsedReceipt _parseRows(List<_Row> rows, OcrRawResult raw, String source) {
+    // Determinism rule: the counter is per candidate pass. It is reset here,
+    // incremented in [_readItem], and frozen into this candidate's result, so
+    // the value reported by the winner is a pure function of the raw OCR.
+    _rejectedWithoutNumbers = 0;
     rows = _pairSummaryLabels(rows);
     final String store = _extractStore(rows);
     final DateTime? date = _extractDate(raw.fullText);
@@ -555,6 +660,7 @@ class ReceiptParser {
           qty: d.selected.qty,
           price: d.selected.unit,
           lineTotal: d.selected.lineTotal,
+          confidence: d.confidence,
         ),
     ];
 
@@ -629,6 +735,7 @@ class ReceiptParser {
       source: source,
       rowDump: rowDump,
       warnings: warnings,
+      rejectedWithoutNumbers: _rejectedWithoutNumbers,
     );
   }
 
@@ -689,7 +796,12 @@ class ReceiptParser {
         _Row(<_Cell>[
           for (final OcrLine line in (List<OcrLine>.of(group)
             ..sort((OcrLine a, OcrLine b) => a.left.compareTo(b.left))))
-            _Cell(text: line.text, left: line.left, right: line.right),
+            _Cell(
+              text: line.text,
+              left: line.left,
+              right: line.right,
+              confidence: line.confidence,
+            ),
         ]),
     ];
   }
@@ -831,10 +943,20 @@ class ReceiptParser {
     return <_Row>[
       for (final OcrLine anchor in anchors)
         _Row(<_Cell>[
-          _Cell(text: anchor.text, left: anchor.left, right: anchor.right),
+          _Cell(
+            text: anchor.text,
+            left: anchor.left,
+            right: anchor.right,
+            confidence: anchor.confidence,
+          ),
           for (final OcrLine number in (attached[anchor] ?? <OcrLine>[])
             ..sort((OcrLine a, OcrLine b) => a.left.compareTo(b.left)))
-            _Cell(text: number.text, left: number.left, right: number.right),
+            _Cell(
+              text: number.text,
+              left: number.left,
+              right: number.right,
+              confidence: number.confidence,
+            ),
         ]),
     ];
   }
@@ -990,7 +1112,12 @@ class ReceiptParser {
   List<_Row> _rowsFromText(List<OcrLine> lines) {    return <_Row>[
       for (final OcrLine line in lines)
         _Row(<_Cell>[
-          _Cell(text: line.text, left: line.left, right: line.right),
+          _Cell(
+            text: line.text,
+            left: line.left,
+            right: line.right,
+            confidence: line.confidence,
+          ),
         ]),
     ];
   }
@@ -1246,17 +1373,36 @@ class ReceiptParser {
       final _Row row = _withoutPercentages(rows[i]);
       if (_isBareSummaryLabel(row.text) &&
           !_isColumnHeader(row.text) &&
-          !_isTotalHeading(rows, i)) {
+          !_isTotalHeading(rows, i) &&
+          // A voucher/discount line is printed *between* products on many
+          // receipts (Indomaret applies one per item), so it cannot mark the
+          // end of the item list. Only the totals block does.
+          !_isDiscountOnlyLabel(row.text)) {
         return i;
       }
       if (_splitRow(row).numbers.isEmpty) {
         continue;
       }
-      if (_isSummaryLabelWithAmount(row)) {
+      if (_isSummaryLabelWithAmount(row) &&
+          !_isDiscountOnlyLabel(row.text)) {
         return i;
       }
     }
     return rows.length;
+  }
+
+  /// A discount label with no other summary role.
+  ///
+  /// Discounts are the one summary word that can legitimately sit inside the
+  /// product list, so they are excluded from the item-list cutoff.
+  bool _isDiscountOnlyLabel(String text) {
+    return _isDiscountLabel(text) &&
+        !_totalWords.hasMatch(text) &&
+        !_subtotalWords.hasMatch(text) &&
+        !_conclusiveTaxWords.hasMatch(text) &&
+        !_paymentWords.hasMatch(text) &&
+        !_changeWords.hasMatch(text) &&
+        !_itemCountWords.hasMatch(text);
   }
 
   /// Drops `11%` / `5 %` tokens from a *label* row. A percentage is a rate, not
@@ -1461,6 +1607,7 @@ class ReceiptParser {
     'pajak',
     'bayar',
     'qty',
+    'voucher',
   ];
 
   bool _matchesFuzzyKeyword(String text) {
@@ -1666,18 +1813,61 @@ class ReceiptParser {
         continue;
       }
 
+      // `18` + `000` -> `18000` — OCR can drop the thousands separator
+      // outright and split on the space instead. Only joined when the first
+      // part is short (a quantity-sized number), the second is exactly three
+      // digits, and the pair ends the row, so a name like `TELUR 1 500`
+      // mid-row is not silently welded into `1500`.
+      if (i + 2 == tokens.length &&
+          RegExp(r'^\d{1,2}$').hasMatch(token) &&
+          RegExp(r'^\d{3}$').hasMatch(tokens[i + 1])) {
+        out.add('$token${tokens[i + 1]}');
+        i++;
+        continue;
+      }
+
       out.add(token);
+    }
+    return out;
+  }
+
+  /// A grouped amount glued to the end of a word by OCR, as in
+  /// `DF Fish Flėt Garlca108,000`.
+  ///
+  /// Only a number with at least one thousands separator is matched: a trailing
+  /// bare integer (`AQUA600`, `ROKOK16`) is a pack size or part of the name,
+  /// and a number followed by letters (`POWERBANK 10,000MAH`) is not an amount
+  /// at all. The prefix must contain a letter, so a plain amount, a
+  /// parenthesised value or a negative one is left untouched.
+  static final RegExp _gluedAmountAtEnd =
+      RegExp(r'^(.*[A-Za-z].*?)(\d{1,3}(?:[.,]\d{3})+)$');
+
+  /// Splits tokens of the form `<word><grouped amount>` into two tokens, so the
+  /// amount can be read as a price instead of making the whole token
+  /// non-numeric and losing the item.
+  List<String> _splitGluedAmounts(List<String> tokens) {
+    final List<String> out = <String>[];
+    for (final String token in tokens) {
+      final RegExpMatch? match = _gluedAmountAtEnd.firstMatch(token);
+      if (match == null) {
+        out.add(token);
+        continue;
+      }
+      out.add(match.group(1)!);
+      out.add(match.group(2)!);
     }
     return out;
   }
 
   _RowParts _splitRow(_Row row) {
     final List<String> tokens = _joinSplitAmounts(
-      _expandMultiplierTokens(
-        row.text
-            .split(RegExp(r'\s+'))
-            .where((String t) => t.isNotEmpty)
-            .toList(),
+      _splitGluedAmounts(
+        _expandMultiplierTokens(
+          row.text
+              .split(RegExp(r'\s+'))
+              .where((String t) => t.isNotEmpty)
+              .toList(),
+        ),
       ),
     );
 
@@ -1774,7 +1964,13 @@ class ReceiptParser {
 
   _ItemDraft? _readItem(_Row row, int rowIndex) {
     final _RowParts parts = _splitRow(row);
-    if (parts.numbers.isEmpty || parts.name.isEmpty) {
+    if (parts.numbers.isEmpty) {
+      // Diagnostics only: this line had (potentially) a name but no number,
+      // so it cannot be a price line. Counted for the current candidate.
+      _rejectedWithoutNumbers++;
+      return null;
+    }
+    if (parts.name.isEmpty) {
       return null;
     }
     if (_noiseWords.hasMatch(parts.name) || _isBareSummaryLabel(parts.name)) {
@@ -1792,7 +1988,12 @@ class ReceiptParser {
     if (candidates.isEmpty) {
       return null;
     }
-    return _ItemDraft(parts.name, candidates, rowIndex);
+    return _ItemDraft(
+      parts.name,
+      candidates,
+      rowIndex,
+      confidence: row.confidence,
+    );
   }
 
   /// True when [draft] is the shop's own header rather than a purchased line.
@@ -2058,9 +2259,9 @@ class ReceiptParser {
     int total = 0;
     for (int i = 0; i < rows.length; i++) {
       final _Row row = rows[i];
-      if (!_discountWords.hasMatch(row.text) ||
+      if (!_isDiscountLabel(row.text) ||
           _isTotalLabel(row.text) ||
-          _savingsSummary.hasMatch(row.text)) {
+          _isSavingsSummary(row.text)) {
         continue;
       }
       final int? value = _valueForLabel(rows, i);
@@ -2069,6 +2270,54 @@ class ReceiptParser {
       }
     }
     return total;
+  }
+
+  /// Discount words, tolerant of the OCR substitutions thermal print causes.
+  ///
+  /// `VOUCHER` comes back as `VQUCHER` often enough that a literal regex misses
+  /// it, and a missed discount both adds a phantom product and leaves the item
+  /// sum too high.
+  static const List<String> _discountFuzzy = <String>[
+    'diskon',
+    'potongan',
+    'hemat',
+    'voucher',
+  ];
+
+  bool _isDiscountLabel(String text) {
+    if (_discountWords.hasMatch(text)) {
+      return true;
+    }
+    for (final String token in text.toLowerCase().split(RegExp(r'[^a-z]+'))) {
+      if (token.length < 4) {
+        continue;
+      }
+      for (final String keyword in _discountFuzzy) {
+        if (_fuzzyMatch(token, keyword)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// True for the "you saved" summary (`ANDA HEMAT`), which is *not* a
+  /// deduction: the receipt already applied the vouchers as discounts, and
+  /// subtracting the savings line again would double-count them.
+  ///
+  /// Matched fuzzily because OCR renders `HEMAT` as `HENAT` (M -> N) on the
+  /// same thermal print that mangles `VOUCHER`.
+  bool _isSavingsSummary(String text) {
+    if (_savingsSummary.hasMatch(text)) {
+      return true;
+    }
+    final List<String> tokens =
+        text.toLowerCase().split(RegExp(r'[^a-z]+'));
+    final bool hasHemat = tokens.any(
+        (String t) => t.length >= 4 && _fuzzyMatch(t, 'hemat'));
+    final bool hasAnda = tokens.any(
+        (String t) => t.length >= 3 && _fuzzyMatch(t, 'anda'));
+    return hasHemat && hasAnda;
   }
 
   /// Sum of all tax lines (`PPN`, `PB1`), as a positive number.

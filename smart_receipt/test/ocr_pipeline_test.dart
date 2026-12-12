@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 import 'package:smart_receipt/ocr/image_quality.dart';
-import 'package:smart_receipt/ocr/receipt_classifier.dart';
 
 /// Paints a synthetic receipt: dark text lines on a light background.
 img.Image _receiptImage({
@@ -499,37 +498,6 @@ void main() {
     });
   });
 
-  group('ReceiptClassifier', () {
-    final ReceiptClassifier clf = ReceiptClassifier();
-
-    test('maps common groceries to sensible categories', () {
-      expect(clf.classify('INDOMIE GORENG').category, 'Makanan');
-      expect(clf.classify('AQUA 600ML').category, 'Minuman');
-      expect(clf.classify('SABUN LIFEBUOY').category, 'Perawatan Diri');
-      expect(clf.classify('TISSUE PASEO').category, 'Rumah Tangga');
-      expect(clf.classify('PERTALITE').category, 'Transportasi');
-      expect(clf.classify('POWERBANK 10000MAH').category, 'Elektronik');
-      expect(clf.classify('KAOS POLOS').category, 'Pakaian');
-    });
-
-    test('unknown item falls back to Lainnya with low confidence', () {
-      final ItemPrediction p = clf.classify('ZXQW PRD 99');
-      expect(p.category, 'Lainnya');
-      expect(p.confidence, lessThan(0.5));
-    });
-
-    test('confidence stays within bounds', () {
-      for (final String name in <String>[
-        'INDOMIE GORENG',
-        'AQUA',
-        'XYZ',
-        'SABUN LIFEBUOY MANDI',
-      ]) {
-        final ItemPrediction p = clf.classify(name);
-        expect(p.confidence, inInclusiveRange(0.0, 1.0));
-      }
-    });
-  });
 }
 
 double _mean(img.Image image) {

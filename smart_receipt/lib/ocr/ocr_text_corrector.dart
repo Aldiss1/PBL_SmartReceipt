@@ -45,6 +45,11 @@ OcrRawResult correctOcrText(OcrRawResult raw) {
         top: line.top,
         right: line.right,
         bottom: line.bottom,
+        // The confidence belongs to the source line, not to its spelling:
+        // correcting characters does not make the read any more reliable, and
+        // dropping the score would silently disable every confidence-based
+        // review flag downstream.
+        confidence: line.confidence,
       ),
   ];
 
@@ -67,6 +72,12 @@ String _correctLine(String line) {
   // 1. Fix known receipt keywords first — these are unambiguous regardless of
   //    position and help the parser find totals and payment labels.
   t = _fixKeywords(t);
+
+  // 1b. Rejoin a pack size that OCR split across tokens (`17 OML` for `170ML`,
+  //     `600 ML` for `600ML`). This must happen before the line is split into a
+  //     name and a numbers column: `S` and `G` on their own count as amounts,
+  //     so `250 S` would otherwise land in the numbers and lose its unit.
+  t = _joinSplitPackSizes(t);
 
   // 2. Split the line into a leading text part and a trailing numeric part.
   //    The split must happen AFTER keyword fixes so that `T0TAL` → `TOTAL`
@@ -92,20 +103,38 @@ String _correctLine(String line) {
 /// entry covers several OCR variants (`T0TAL`, `T0TAl`, `T0lAL`, …).
 final List<_KeywordFix> _keywordFixes = <_KeywordFix>[
   // Longer patterns first so they are not partially consumed by shorter ones.
-  _KeywordFix(RegExp(r'\bGRAND\s*T[O0]TAL\b', caseSensitive: false), 'GRAND TOTAL'),
+  _KeywordFix(RegExp(r'\bGRAND\s*T[O0]TA[LI1i]\b', caseSensitive: false), 'GRAND TOTAL'),
   // `SUB TOTAL` is often split by the recognizer into `Sub Tota l`, so the
   // spaces are allowed between every letter of the last word.
   _KeywordFix(RegExp(r'\bSUB\s*T[O0]T\s*A\s*L\b', caseSensitive: false), 'SUB TOTAL'),
   // `TOTAL` loses its final letter to the period on faded receipts: `TOTA.`
   _KeywordFix(RegExp(r'\bT[O0]TA\b', caseSensitive: false), 'TOTAL'),
+  // `TOTAL ITEM` whose last word is mangled (`Iter`, `Itern`, `Iten`); the
+  // longer pattern must come before the bare `TOTAL` fix.
+  _KeywordFix(
+    RegExp(r'\bT[O0]TA[LI1i]\s+[I1l]te(?:m|rn|r|n)\b', caseSensitive: false),
+    'TOTAL ITEM',
+  ),
   // `PB1` (pajak restoran) is printed tight, but OCR separates the digits.
   _KeywordFix(RegExp(r'\bPB\s*1\b', caseSensitive: false), 'PB1'),
-  _KeywordFix(RegExp(r'\bSUBT[O0]TAL\b', caseSensitive: false), 'SUBTOTAL'),
-  _KeywordFix(RegExp(r'\bSUB\s*T[O0]TAL\b', caseSensitive: false), 'SUB TOTAL'),
-  _KeywordFix(RegExp(r'\bT[O0]TAL\b', caseSensitive: false), 'TOTAL'),
+  _KeywordFix(RegExp(r'\bSUBT[O0]TA[LI1i]\b', caseSensitive: false), 'SUBTOTAL'),
+  _KeywordFix(RegExp(r'\bSUB\s*T[O0]TA[LI1i]\b', caseSensitive: false), 'SUB TOTAL'),
+  _KeywordFix(RegExp(r'\bT[O0]TA[LI1i]\b', caseSensitive: false), 'TOTAL'),
   _KeywordFix(RegExp(r'\bTUNA[lI1]\b', caseSensitive: false), 'TUNAI'),
-  _KeywordFix(RegExp(r'\bKEMBAL[lI1]\b', caseSensitive: false), 'KEMBALI'),
+  // `KEMBALIAN` split by the recognizer (`KEMBALI AN`) and `M` misread as `R`.
+  // The split form must be fixed before the bare `KEMBALI` one.
+  _KeywordFix(
+    RegExp(r'\bKE(?:M|R)[B8]A[LI1i]{2}\s*AN\b', caseSensitive: false),
+    'KEMBALIAN',
+  ),
+  _KeywordFix(RegExp(r'\bKE(?:M|R)[B8]A[LI1i]{2}\b', caseSensitive: false), 'KEMBALI'),
   _KeywordFix(RegExp(r'\bD[lI1]SK[O0]N\b', caseSensitive: false), 'DISKON'),
+  // `DISC` whose I is misread as 0/1 or O misread as 0 (`0isC`, `DlSC`).
+  // Trailing space keeps the amount that follows separated.
+  _KeywordFix(
+    RegExp(r'\b[D0O][lI1i]SC\.?(?=\s|$|[-+(]|\d)', caseSensitive: false),
+    'DISC ',
+  ),
   _KeywordFix(RegExp(r'\bJUMLAH\b', caseSensitive: false), 'JUMLAH'),
   _KeywordFix(RegExp(r'\bPEMBAYARAN\b', caseSensitive: false), 'PEMBAYARAN'),
   _KeywordFix(RegExp(r'\bBELANJA\b', caseSensitive: false), 'BELANJA'),
@@ -221,6 +250,9 @@ bool _looksLikeAmount(String token) {
   String t = token
       .replaceAll(RegExp(r'^[Rr][Pp]\.?\s*'), '')
       .replaceAll(RegExp(r'^[(]'), '')
+      // Discount amounts arrive glued to their label with a minus sign
+      // (`Disc.-4,800`), so a leading `-` is part of the amount.
+      .replaceAll(RegExp(r'^[-]'), '')
       .replaceAll(RegExp(r'[),;:]+$'), '');
 
   if (t.isEmpty) {
@@ -263,6 +295,11 @@ class _LineParts {
 /// adjacent character is a letter. This keeps `600ML` intact (`6` and `M` flank
 /// the `0` but `6` is a digit so no substitution on that position) and it also
 /// repairs `SOT0 MEDAN` → `SOTO MEDAN`, which the string-edge-only rule missed.
+///
+/// Digits inside a pack size (`1L`, `1KG`, `2PCS`, `170ML`) are exempt: there
+/// the number is part of the printed size, not a misread letter. Without that
+/// exemption `1L` became `IL`, `1KG` became `IKG`, and `2PCS` became `ZPCS`,
+/// which lost real item names on every receipt that printed them.
 String _fixNamePart(String name) {
   if (name.isEmpty) {
     return name;
@@ -275,11 +312,12 @@ String _fixNamePart(String name) {
   if (_isQuantityMultiplier(name.trim())) {
     return _fixAmountPart(name);
   }
+  final List<bool> inPackSize = _packSizeMask(name);
   final StringBuffer buf = StringBuffer();
   for (int i = 0; i < name.length; i++) {
     final String ch = name[i];
     final String? fix = _digitToLetter[ch];
-    if (fix != null) {
+    if (fix != null && !inPackSize[i]) {
       final bool prevLetter = isLetter(i - 1);
       final bool nextLetter = isLetter(i + 1);
       // Do not turn `1x` at the start of a string into `Ix`.
@@ -302,8 +340,84 @@ String _fixNamePart(String name) {
     }
     buf.write(ch);
   }
-  return buf.toString();
+  return _repairUnitLetters(buf.toString());
 }
+
+/// Marks every character that belongs to a pack-size token such as `1L`, `1KG`,
+/// `2PCS`, `170ML`, `250S` or `85G`.
+///
+/// The unit list mirrors [_packSize] so a token means the same thing here as it
+/// does when deciding whether something is an amount.
+List<bool> _packSizeMask(String name) {
+  final List<bool> mask = List<bool>.filled(name.length, false);
+  for (final RegExpMatch match in _packSizeToken.allMatches(name)) {
+    for (int i = match.start; i < match.end; i++) {
+      mask[i] = true;
+    }
+  }
+  return mask;
+}
+
+/// A whole pack-size token, anchored on word boundaries so `1L` matches inside
+/// `SUSU UHT ULTRA 1L` but `1NDOMIE` does not.
+final RegExp _packSizeToken = RegExp(
+  r'\b\d+(?:[.,]\d+)?(?:g|gr|kg|ml|l|s|pcs|lbr|lembar|sheet)\b',
+  caseSensitive: false,
+);
+
+/// Repairs a unit letter that OCR read as a lookalike: `65C` → `65G`.
+///
+/// Only a single-letter unit is considered, and only when the replacement is a
+/// unit this pipeline recognises. Two-letter units are left alone because `cc`
+/// is a legitimate unit and guessing at `600CC` would corrupt a correct reading.
+String _repairUnitLetters(String name) {
+  return name.replaceAllMapped(
+    RegExp(r'\b(\d+)([A-Za-z])\b'),
+    (Match match) {
+      final String unit = match.group(2)!;
+      final String? repaired = _unitLookalikes[unit.toUpperCase()];
+      if (repaired == null) {
+        return match.group(0)!;
+      }
+      final String candidate = '${match.group(1)}$repaired';
+      return _isPackSize(candidate) ? candidate : match.group(0)!;
+    },
+  );
+}
+
+/// Unit letters that OCR confuses, mapped to the unit they stand for.
+const Map<String, String> _unitLookalikes = <String, String>{
+  'C': 'G', // `65C` for `65G`
+};
+
+/// Rejoins a pack size that OCR split across tokens: `17 OML` → `170ML`,
+/// `600 ML` → `600ML`, `2 PCS` → `2PCS`.
+///
+/// Two things make a join safe. The unit must be a compact symbol (`g`, `ml`,
+/// `pcs`, …) — `lembar` and `sheet` are words and keep their space. And any
+/// leading letter in the unit token is turned back into the digit it resembles
+/// (`OML` → `0ml`) before the whole token is re-checked as a pack size, so a
+/// join never invents a size that was not printed.
+///
+/// Only the letter that sits before the unit is converted: running the whole
+/// token through the amount corrector would turn `ML` into `M1`.
+String _joinSplitPackSizes(String line) {
+  return line.replaceAllMapped(_splitPackSize, (Match match) {
+    final String number = match.group(1)!;
+    final String? lookalike = match.group(2);
+    final String unit = match.group(3)!;
+    final String digits = lookalike == null ? '' : _lettersToDigits(lookalike);
+    final String joined = '$number$digits$unit';
+    return _isPackSize(joined) ? joined : match.group(0)!;
+  });
+}
+
+/// A number, an optional OCR-misread digit, and a compact unit — separated by
+/// spaces. Longer alternations come first so `ml` is not eaten by `m`-less `l`.
+final RegExp _splitPackSize = RegExp(
+  r'\b(\d{1,5})\s+([0OoIlSsBbZzGg])?((?:gr|kg|ml|pcs|lbr|g|l|s))\b',
+  caseSensitive: false,
+);
 
 /// Digits that are visually similar to letters and frequently appear in
 /// product names due to OCR misreads.
@@ -367,19 +481,29 @@ String _lettersToDigits(String input) {
 }
 
 String _fixAmountToken(String token) {
-  // Strip leading Rp prefix and surrounding punctuation before checking.
+  // Strip leading Rp prefix, minus sign, and surrounding punctuation before
+  // checking. A leading `-` marks a discount amount and must survive.
   final bool hasRp = RegExp(r'^[Rr][Pp]\.?\s*').hasMatch(token);
-  String inner = token
-      .replaceAll(RegExp(r'^[Rr][Pp]\.?\s*'), '')
-      .replaceAll(RegExp(r'^[(]'), '')
-      .replaceAll(RegExp(r'[)]+$'), '');
+  String inner = token.replaceAll(RegExp(r'^[Rr][Pp]\.?\s*'), '');
+  final bool hasParen = inner.startsWith('(') && inner.endsWith(')');
+  if (hasParen) {
+    inner = inner.substring(1, inner.length - 1);
+  }
+  final bool hasMinus = inner.startsWith('-');
+  if (hasMinus) {
+    inner = inner.substring(1);
+  }
+  inner = inner.replaceAll(RegExp(r'[)]+$'), '');
 
   // If the inner part has no digit at all, it is not an amount — skip.
   if (!RegExp(r'\d').hasMatch(inner)) {
     return token;
   }
 
-  final String result = _normalizeThousandsSep(_lettersToDigits(inner));
+  String result = _normalizeThousandsSep(_lettersToDigits(inner));
+  if (hasMinus) {
+    result = '-$result';
+  }
 
   if (hasRp) {
     return 'Rp $result';

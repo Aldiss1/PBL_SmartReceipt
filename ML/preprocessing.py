@@ -1,7 +1,7 @@
 """Satu-satunya sumber aturan preprocessing teks SmartReceipt.
 
 Modul ini adalah salinan Python dari `IndonesianTextPreprocessor` milik aplikasi
-Flutter (`smart_receipt/lib/services/text_normalizer.dart`). Notebook, skrip
+Flutter (`smart_receipt/lib/ml/text_normalizer.dart`). Notebook, skrip
 pelatihan, dan evaluasi WAJIB memakai kelas ini agar teks yang dilihat model saat
 latihan identik dengan teks yang dilihatnya di HP.
 

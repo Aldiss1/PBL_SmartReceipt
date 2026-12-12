@@ -196,22 +196,6 @@ void main() {
               FOREIGN KEY (category_id) REFERENCES categories(id)
             )
           ''');
-          await db.execute('''
-            CREATE TABLE category_corrections (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              item_name TEXT NOT NULL,
-              original_name TEXT,
-              predicted_label TEXT,
-              predicted_category_id INTEGER,
-              corrected_category_id INTEGER NOT NULL,
-              corrected_category_name TEXT NOT NULL,
-              confidence REAL,
-              source TEXT NOT NULL DEFAULT 'review',
-              used_in_training INTEGER NOT NULL DEFAULT 0,
-              created_at TEXT NOT NULL
-            )
-          ''');
-
           const List<Map<String, Object?>> legacyCategories =
               <Map<String, Object?>>[
             <String, Object?>{'id': 1, 'name': 'Makanan & Minuman', 'icon': '🍔', 'color': '#FF6B6B'},
@@ -251,15 +235,6 @@ void main() {
               'created_at': DateTime(2026, 10, 5).toIso8601String(),
             });
           }
-
-          await db.insert('category_corrections', <String, Object?>{
-            'item_name': 'mie instan',
-            'predicted_category_id': 2,
-            'corrected_category_id': 6,
-            'corrected_category_name': 'Kesehatan',
-            'used_in_training': 0,
-            'created_at': DateTime(2026, 10, 5).toIso8601String(),
-          });
         },
       ),
     );
@@ -290,10 +265,5 @@ void main() {
     expect(byName['Item 6'], 5); // Kesehatan         -> Kesehatan
     expect(byName['Item 7'], 9); // Pendidikan        -> Lainnya
     expect(byName['Item 8'], 9); // Lainnya           -> Lainnya
-
-    final List<CategoryCorrection> corrections =
-        await migrated.getCategoryCorrections();
-    expect(corrections.single.predictedCategoryId, 6);
-    expect(corrections.single.correctedCategoryId, 5);
   });
 }

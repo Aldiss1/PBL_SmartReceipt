@@ -1,23 +1,25 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../theme/app_colors.dart';
-import '../navigation/app_route.dart';
-import '../widgets/app_widgets.dart';
-import '../widgets/receipt_photo_preview.dart';
+import '../ml/item_classifier.dart';
+import '../ml/suggested_category.dart';
 import '../models/models.dart';
 import '../models/receipt_model.dart' as db;
+import '../navigation/app_route.dart';
 import '../ocr/ocr_raw_text.dart';
 import '../ocr/ocr_service.dart';
-import '../ocr/receipt_classifier.dart';
 import '../ocr/receipt_parser.dart';
 import '../providers/receipt_provider.dart';
-import '../services/correction_training_service.dart';
 import '../services/receipt_image_store.dart';
+import '../theme/app_colors.dart';
+import '../theme/currency_controller.dart';
 import '../theme/theme_controller.dart';
+import '../widgets/app_widgets.dart';
+import '../widgets/receipt_photo_preview.dart';
 import 'transaction_saved.dart';
 
 /// Screen 4 - Review Transaction.
@@ -47,10 +49,13 @@ class ReviewTransactionScreen extends StatefulWidget {
   })  : scan = null,
         predictions = const <ItemPrediction>[];
 
+  /// Result of the OCR pipeline; null when editing a stored receipt.
   final OcrScanResult? scan;
+
+  /// Category prediction per parsed item, index-aligned with [scan]'s items.
   final List<ItemPrediction> predictions;
 
-  /// Receipt being edited; null when reviewing a new scan.
+  /// Receipt being edited; null when reviewing a fresh scan.
   final db.Receipt? receipt;
 
   /// Maps a stored `categoryId` to a category name. Only used in edit mode.
@@ -64,10 +69,6 @@ class ReviewTransactionScreen extends StatefulWidget {
 
 class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
   /// Store name, prefilled from OCR and editable by the user.
-  ///
-  /// The parser often lifts the store from a logo or a partially read header,
-  /// so a wrong or empty name is common; the value saved to SQLite is whatever
-  /// ends up here.
   late String _store;
 
   late final DateTime _date;
@@ -75,28 +76,23 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
 
   /// Model prediction behind each entry in [_items], index-aligned.
   ///
-  /// Null for items the user added manually (or when the classifier returned
-  /// fewer predictions than there are parsed lines). Keeping the list the same
-  /// length as [_items] is what makes the correction log trustworthy: it is
-  /// indexed by item, not by OCR line, so inserting an item cannot pair a
-  /// category fix with someone else's prediction.
+  /// Null for items the user added manually or when the classifier returned
+  /// fewer predictions than there are parsed lines; such items carry no
+  /// "needs review" marker. Every entry is null in edit mode because the
+  /// prediction that produced a stored category was never persisted.
   late List<ItemPrediction?> _predictions;
 
   /// Total printed on the receipt (`TOTAL : 33,900`).
   ///
-  /// This is authoritative: the sum of the parsed items can legitimately differ
+  /// This is authoritative: the sum of the items can legitimately differ
   /// because of receipt-level discounts, deposits or rounding. Recomputing the
-  /// total from items silently turns a parsing mistake into a wrong amount.
+  /// total from items silently turns a typo into a wrong amount.
   late final int _receiptTotal;
-
-  /// Persists user category fixes so they can feed the next training run.
-  final CorrectionTrainingService _corrections = CorrectionTrainingService();
 
   /// Whether the receipt photo is shown at full height on the review screen.
   ///
-  /// Expanded by default: the whole point of this screen is comparing the OCR
-  /// output against the print. It can be collapsed to a slim strip when the user
-  /// wants the item list closer to the top.
+  /// It can be collapsed to a slim strip when the user wants the item list
+  /// closer to the top.
   bool _photoExpanded = true;
 
   @override
@@ -110,11 +106,12 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
     _initFromScan(widget.scan!);
   }
 
+  /// Per item: true when the recognizer itself scored the source line as
+  /// unreliable (`needsReadingReview`). Cleared once the user edits the item,
+  /// because reviewing it is exactly what the flag asks for.
+  late List<bool> _readingReview;
+
   /// Loads an already-saved receipt for editing.
-  ///
-  /// Every item gets a null prediction: the model output that produced the
-  /// stored category was never saved, so there is nothing to compare against and
-  /// nothing to log as a correction.
   void _initFromReceipt(db.Receipt receipt) {
     _store = receipt.storeName;
     _date = receipt.transactionDate;
@@ -125,12 +122,14 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
           name: item.itemName,
           qty: item.quantity,
           price: item.unitPrice.round(),
-          category: widget.categoryName?.call(item.categoryId) ?? 'Lainnya',
+          category: widget.categoryName!.call(item.categoryId),
         ),
     ];
     _predictions = List<ItemPrediction?>.filled(_items.length, null);
+    _readingReview = List<bool>.filled(_items.length, false);
   }
 
+  /// Prefills the editable items from the parsed receipt and the predictions.
   void _initFromScan(OcrScanResult scan) {
     _store = scan.parsed.store;
     _date = scan.parsed.date ?? DateTime.now();
@@ -139,20 +138,23 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
     final List<ParsedItem> parsedItems = scan.parsed.items;
     _items = <TransactionItem>[];
     _predictions = <ItemPrediction?>[];
+    _readingReview = <bool>[];
     for (int i = 0; i < parsedItems.length; i++) {
       final ParsedItem p = parsedItems[i];
       final ItemPrediction? prediction =
           i < widget.predictions.length ? widget.predictions[i] : null;
-      final String category = prediction?.category ?? 'Lainnya';
       _items.add(
         TransactionItem(
           name: p.name,
           qty: p.qty,
           price: p.price,
-          category: category,
+          category: prediction == null
+              ? kCategoryNameForId(kFallbackCategoryId)
+              : kCategoryNameForId(prediction.categoryId),
         ),
       );
       _predictions.add(prediction);
+      _readingReview.add(p.needsReadingReview);
     }
   }
 
@@ -200,12 +202,6 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
           category: selected,
         );
       });
-      // Record the correction as training data (best-effort, never blocks UI).
-      // Editing a saved receipt has no model prediction behind it, so there is
-      // no disagreement to learn from.
-      if (!widget.isEditing) {
-        _recordCorrection(index, old, selected);
-      }
     }
   }
 
@@ -222,7 +218,7 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
       builder: (BuildContext context) => Padding(
         padding:
             EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: const _ItemEditorSheet(),
+        child: _ItemEditorSheet(classifier: _maybeClassifier()),
       ),
     );
     if (item == null || !mounted) {
@@ -230,16 +226,14 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
     }
     setState(() {
       _items.add(item);
-      // No model prediction backs a manual item.
+      // No model prediction backs a hand-typed item.
       _predictions.add(null);
     });
   }
 
   /// Opens the item editor prefilled with [index] and applies the result.
   ///
-  /// A category change made here is recorded exactly like a chip tap, so fixing
-  /// qty and category in one go still produces training data. The same
-  /// [._totalAdjustment] rule applies: the printed total is never rewritten.
+  /// The printed total is never rewritten; see [._totalAdjustment].
   Future<void> _editItem(int index) async {
     final TransactionItem old = _items[index];
     final TransactionItem? updated =
@@ -250,16 +244,18 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
       builder: (BuildContext context) => Padding(
         padding:
             EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: _ItemEditorSheet(initial: old),
+        child: _ItemEditorSheet(initial: old, classifier: _maybeClassifier()),
       ),
     );
     if (updated == null || !mounted) {
       return;
     }
-    setState(() => _items[index] = updated);
-    if (updated.category != old.category && !widget.isEditing) {
-      _recordCorrection(index, old, updated.category);
-    }
+    setState(() {
+      _items[index] = updated;
+      // The flag exists to prompt exactly this edit; a reviewed item is no
+      // longer doubtful even though its line confidence stays low.
+      _readingReview[index] = false;
+    });
   }
 
   void _removeItem(int index) {
@@ -268,64 +264,17 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
       if (index < _predictions.length) {
         _predictions.removeAt(index);
       }
-    });
-  }
-
-  /// Stores (preprocessed item name -> user-corrected category) so the
-  /// classifier can learn from real user feedback.
-  Future<void> _recordCorrection(
-    int index,
-    TransactionItem old,
-    String selected,
-  ) async {
-    final ItemPrediction? prediction =
-        index < _predictions.length ? _predictions[index] : null;
-    final int saved = await _corrections.recordCorrection(
-      itemName: old.name,
-      correctedCategoryName: selected,
-      correctedCategoryId: _categoryIdFor(selected),
-      prediction: prediction,
-    );
-    if (!mounted || saved < 0) {
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Koreksi disimpan sebagai data training.'),
-        duration: Duration(seconds: 2),
-      ),
-    );
-  }
-
-  /// Sweeps every item on save and persists corrections for those whose final
-  /// category differs from the model's prediction.
-  ///
-  /// The per-tap [_recordCorrection] already covers the common flow; this
-  /// catches edits made and then reverted, guaranteeing the training set only
-  /// holds genuine disagreements. Items the user typed in by hand have no
-  /// prediction to disagree with, so their label is stored as-is.
-  Future<void> _recordCategoryCorrections() async {
-    for (int i = 0; i < _items.length; i++) {
-      final ItemPrediction? prediction =
-          i < _predictions.length ? _predictions[i] : null;
-      final TransactionItem item = _items[i];
-      if (prediction != null && item.category == prediction.category) {
-        continue;
+      if (index < _readingReview.length) {
+        _readingReview.removeAt(index);
       }
-      await _corrections.recordCorrection(
-        itemName: item.name,
-        correctedCategoryName: item.category,
-        correctedCategoryId: _categoryIdFor(item.category),
-        prediction: prediction,
-      );
-    }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     ThemeScope.watch(context);
+    CurrencyScope.watch(context);
     return Scaffold(
-      key: ValueKey<AppPalette>(AppColors.palette),
       backgroundColor: AppColors.bg,
       body: SafeArea(
         bottom: false,
@@ -374,6 +323,10 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
                     for (int i = 0; i < _items.length; i++)
                       _ItemCard(
                         item: _items[i],
+                        needsReview: i < _predictions.length &&
+                            (_predictions[i]?.needsReview ?? false),
+                        readingReview:
+                            i < _readingReview.length && _readingReview[i],
                         onEdit: () => _editItem(i),
                         onCategoryTap: () => _editCategory(i),
                         onDelete: () => _removeItem(i),
@@ -391,12 +344,13 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
                       total: _receiptTotal,
                       adjustment: _totalAdjustment,
                     ),
-                    const SizedBox(height: 14),
-                    if (widget.scan != null)
+                    if (widget.scan != null) ...<Widget>[
+                      const SizedBox(height: 14),
                       _OcrTextViewer(
                         raw: widget.scan!.raw,
                         parsed: widget.scan!.parsed,
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -422,7 +376,12 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
       await _saveEdits();
       return;
     }
+    await _saveScan();
+  }
 
+  /// Persists a freshly scanned receipt, then shows the confirmation screen.
+  Future<void> _saveScan() async {
+    final OcrScanResult scan = widget.scan!;
     final ReceiptProvider provider =
         Provider.of<ReceiptProvider>(context, listen: false);
 
@@ -430,17 +389,17 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
     // by a row: iOS purges temp files, which would leave the history preview
     // pointing at nothing.
     final String? storedImagePath =
-        await ReceiptImageStore().persist(widget.scan!.sourcePath);
+        await ReceiptImageStore().persist(scan.sourcePath);
 
     final db.Receipt receipt = db.Receipt(
       storeName: _store,
       transactionDate: _date,
       totalAmount: _receiptTotal.toDouble(),
-      taxAmount: widget.scan!.parsed.taxTotal.toDouble(),
+      taxAmount: scan.parsed.taxTotal.toDouble(),
       subtotal: _itemsTotal.toDouble(),
-      paymentMethod: widget.scan!.parsed.paymentMethod,
+      paymentMethod: scan.parsed.paymentMethod,
       imagePath: storedImagePath,
-      ocrText: widget.scan!.raw.fullText,
+      ocrText: scan.raw.fullText,
       status: 'saved',
       createdAt: DateTime.now(),
       transactions: <db.Transaction>[
@@ -464,9 +423,6 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
       // Storage failure should not block the confirmation screen.
     }
 
-    // Record any category the user changed away from the model's prediction.
-    await _recordCategoryCorrections();
-
     if (!mounted) {
       return;
     }
@@ -477,8 +433,8 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
           store: _store,
           date: _date,
           items: _items,
-          total: widget.scan!.parsed.total,
-          paymentMethod: widget.scan!.parsed.paymentMethod,
+          total: scan.parsed.total,
+          paymentMethod: scan.parsed.paymentMethod,
         ),
       ),
     );
@@ -486,7 +442,7 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
 
   /// Writes the edits back over the stored receipt and pops with `true`.
   ///
-  /// Everything the capture produced (photo, OCR text, payment method, created
+  /// Everything else on the stored receipt (photo, payment method, created
   /// date) is carried over untouched: this screen edits the transaction, not the
   /// evidence behind it. Popping with `true` is what tells the detail screen to
   /// reload its copy.
@@ -545,9 +501,21 @@ class _ReviewTransactionScreenState extends State<ReviewTransactionScreen> {
 
   /// Maps a UI category name to its canonical SQLite category id.
   int _categoryIdFor(String category) => kCategoryIdForName(category);
+
+  /// The app-wide classifier, or null when no provider is mounted.
+  ///
+  /// The item sheet works without a classifier (it simply never suggests), so a
+  /// route or widget test that forgets the provider must not throw.
+  ItemClassifier? _maybeClassifier() {
+    try {
+      return Provider.of<ItemClassifier>(context, listen: false);
+    } catch (_) {
+      return null;
+    }
+  }
 }
 
-/// Shown when OCR found no line items; the user can add them manually.
+/// Shown when the receipt has no line items; the user can add them manually.
 class _EmptyItemsNotice extends StatelessWidget {
   const _EmptyItemsNotice();
 
@@ -583,8 +551,7 @@ class _EmptyItemsNotice extends StatelessWidget {
 
 /// Receipt photo shown next to the corrections, collapsed by default.
 ///
-/// OCR mistakes are far easier to fix while looking at the print, but a
-/// permanently full-height photo pushes the item list off screen. So the card
+/// A permanently full-height photo pushes the item list off screen. So the card
 /// keeps a compact strip visible at all times (enough to confirm the right
 /// photo was captured) and expands to a readable height on demand.
 class _ReceiptPhotoSection extends StatelessWidget {
@@ -710,12 +677,21 @@ class _StoreCard extends StatelessWidget {
 class _ItemCard extends StatelessWidget {
   const _ItemCard({
     required this.item,
+    required this.needsReview,
+    required this.readingReview,
     required this.onEdit,
     required this.onCategoryTap,
     required this.onDelete,
   });
 
   final TransactionItem item;
+
+  /// True when the classifier flagged this item's category as unreliable.
+  final bool needsReview;
+
+  /// True when the recognizer scored the source line as unreliable, so the
+  /// name or numbers may be misread even though the receipt reconciles.
+  final bool readingReview;
 
   /// Tapping the card opens the item editor (name, qty, price, category).
   final VoidCallback onEdit;
@@ -727,6 +703,7 @@ class _ItemCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final Category c = categoryByName(item.category);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -777,20 +754,66 @@ class _ItemCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${item.qty} × ${rupiah(item.price)}',
+                        '${item.qty} × ${rupiah(item.price, symbol: currency)}',
                         style: TextStyle(
                           fontSize: 12,
                           color: AppColors.textMuted,
                         ),
                       ),
                       const SizedBox(height: 8),
-                      InkWell(
-                        onTap: onCategoryTap,
-                        borderRadius: BorderRadius.circular(8),
-                        child: CategoryChip(
-                          category: item.category,
-                          dense: true,
-                        ),
+                      Row(
+                        children: <Widget>[
+                          InkWell(
+                            onTap: onCategoryTap,
+                            borderRadius: BorderRadius.circular(8),
+                            child: CategoryChip(
+                              category: item.category,
+                              dense: true,
+                            ),
+                          ),
+                          if (readingReview) ...<Widget>[
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 12,
+                              color: AppColors.red,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Bacaan meragukan',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.red,
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (needsReview) ...<Widget>[
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.info_outline,
+                              size: 12,
+                              color: AppColors.amber,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'Perlu dicek',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.amber,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ],
                   ),
@@ -800,7 +823,7 @@ class _ItemCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: <Widget>[
                     Text(
-                      rupiah(item.subtotal),
+                      rupiah(item.subtotal, symbol: currency),
                       style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -1041,6 +1064,7 @@ class _ModeChip extends StatelessWidget {
   }
 }
 
+/// Non-fatal parser complaints, shown above the item list during a scan.
 class _ParseWarnings extends StatelessWidget {
   const _ParseWarnings({required this.warnings});
 
@@ -1103,6 +1127,7 @@ class _TotalCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -1111,14 +1136,14 @@ class _TotalCard extends StatelessWidget {
       ),
       child: Column(
         children: <Widget>[
-          _row('Subtotal item', rupiah(itemsTotal)),
+          _row('Subtotal item', rupiah(itemsTotal, symbol: currency)),
           const SizedBox(height: 10),
           _row(
             'Diskon & biaya lain',
             adjustment == 0
-                ? 'Rp0'
+                ? '${currency}0'
                 : '${adjustment < 0 ? '-' : '+'}'
-                    '${rupiah(adjustment.abs())}',
+                    '${rupiah(adjustment.abs(), symbol: currency)}',
           ),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 14),
@@ -1136,7 +1161,7 @@ class _TotalCard extends StatelessWidget {
               ),
               const Spacer(),
               Text(
-                rupiah(total),
+                rupiah(total, symbol: currency),
                 style: TextStyle(
                   fontSize: 19,
                   fontWeight: FontWeight.w800,
@@ -1209,33 +1234,40 @@ class _CategorySheet extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Flexible(
-            child: ListView(
-              shrinkWrap: true,
-              children: <Widget>[
-                for (final Category c in kCategories)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: IconBox(
-                      icon: c.icon,
-                      size: 40,
-                      iconSize: 20,
-                      background: c.color.withValues(alpha: 0.14),
-                      color: c.color,
-                    ),
-                    title: Text(
-                      c.name,
-                      style: TextStyle(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textDark,
+            // A transparent Material between the sheet's coloured background
+            // and the ListTiles: without it Flutter warns that the tile ink
+            // splashes are painted on the wrong surface (and the warning fails
+            // widget tests).
+            child: Material(
+              type: MaterialType.transparency,
+              child: ListView(
+                shrinkWrap: true,
+                children: <Widget>[
+                  for (final Category c in kCategories)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: IconBox(
+                        icon: c.icon,
+                        size: 40,
+                        iconSize: 20,
+                        background: c.color.withValues(alpha: 0.14),
+                        color: c.color,
                       ),
+                      title: Text(
+                        c.name,
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textDark,
+                        ),
+                      ),
+                      trailing: c.name == current
+                          ? Icon(Icons.check_circle, color: AppColors.green)
+                          : null,
+                      onTap: () => Navigator.pop(context, c.name),
                     ),
-                    trailing: c.name == current
-                        ? Icon(Icons.check_circle, color: AppColors.green)
-                        : null,
-                    onTap: () => Navigator.pop(context, c.name),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
@@ -1244,7 +1276,7 @@ class _CategorySheet extends StatelessWidget {
   }
 }
 
-/// Sheet used to rename the store pulled from OCR.
+/// Sheet used to rename the store.
 ///
 /// Returns the trimmed name, or null when the user backs out.
 class _StoreEditorSheet extends StatefulWidget {
@@ -1321,7 +1353,7 @@ class _StoreEditorSheetState extends State<_StoreEditorSheet> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Perbaiki nama toko bila hasil OCR keliru.',
+                'Perbaiki nama toko bila keliru.',
                 style: TextStyle(fontSize: 12, color: AppColors.textMuted),
               ),
               const SizedBox(height: 18),
@@ -1365,22 +1397,42 @@ class _StoreEditorSheetState extends State<_StoreEditorSheet> {
 /// Returns the resulting [TransactionItem], or null when the user backs out.
 /// Passing [initial] switches the sheet into edit mode: the fields are
 /// prefilled and the button reads "Simpan Perubahan".
+///
+/// When [classifier] is provided, typing an item name fills the category chip
+/// automatically. A manual category choice always wins, and edit mode never
+/// re-categorises an existing item on its own.
 class _ItemEditorSheet extends StatefulWidget {
-  const _ItemEditorSheet({this.initial});
+  const _ItemEditorSheet({this.initial, this.classifier});
 
   final TransactionItem? initial;
+
+  /// Optional on purpose: a missing provider must not break the sheet.
+  final ItemClassifier? classifier;
 
   @override
   State<_ItemEditorSheet> createState() => _ItemEditorSheetState();
 }
 
 class _ItemEditorSheetState extends State<_ItemEditorSheet> {
+  /// Jeda sebelum klasifikasi dijalankan, agar tidak berjalan di setiap ketukan.
+  static const Duration _suggestDelay = Duration(milliseconds: 250);
+
   late final TextEditingController _name;
   late final TextEditingController _price;
   late int _qty;
   late String _category;
   String? _nameError;
   String? _priceError;
+
+  /// Timer debounce klasifikasi; dibatalkan saat sheet ditutup.
+  Timer? _suggestDebounce;
+
+  /// True setelah pengguna memilih kategori sendiri. Saran otomatis berhenti
+  /// agar pilihan manual tidak pernah ditimpa.
+  bool _categoryTouched = false;
+
+  /// True bila saran terakhir masih di bawah ambang review.
+  bool _checkHint = false;
 
   bool get _isEditing => widget.initial != null;
 
@@ -1398,6 +1450,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
 
   @override
   void dispose() {
+    _suggestDebounce?.cancel();
     _name.dispose();
     _price.dispose();
     super.dispose();
@@ -1407,7 +1460,61 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
 
   int get _subtotal => _qty * _priceValue;
 
+  /// Menjadwalkan saran kategori setelah pengguna berhenti mengetik.
+  ///
+  /// Saran sengaja dilewati saat mode edit: membuka item lama tidak boleh
+  /// diam-diam mengubah kategorinya hanya karena namanya diketik ulang.
+  ///
+  /// Saat pengguna sudah memilih kategori sendiri, klasifikasi tetap dijalankan
+  /// tetapi hanya untuk petunjuk "perlu dicek": chip tidak boleh disentuh.
+  void _onNameChanged(String _) {
+    _suggestDebounce?.cancel();
+    if (_isEditing || widget.classifier == null) {
+      return;
+    }
+    _suggestDebounce = Timer(_suggestDelay, _applySuggestion);
+  }
+
+  /// Menerapkan hasil klasifikasi untuk isi field nama saat ini.
+  ///
+  /// Chip hanya diisi bila pengguna belum memilih sendiri. Tebakan yang masih
+  /// di bawah ambang review tetap dipakai (chip `Lainnya` atau tebakan lama
+  /// bukan pilihan pengguna) sambil menampilkan "Kategori perlu dicek", supaya
+  /// chip tidak pernah bertentangan dengan nama yang sedang diketik.
+  Future<void> _applySuggestion() async {
+    if (!mounted) {
+      return;
+    }
+    final ItemClassifier? classifier = widget.classifier;
+    if (classifier == null) {
+      return;
+    }
+
+    final SuggestedCategory? suggestion =
+        await suggestCategory(classifier, _name.text);
+    setState(() {
+      if (suggestion == null) {
+        _checkHint = false;
+        if (!_categoryTouched) {
+          // Nama dikosongkan atau tidak menghasilkan prediksi: tebakan lama
+          // tidak boleh bertahan.
+          _category = kCategoryNameForId(kFallbackCategoryId);
+        }
+        return;
+      }
+      _checkHint = suggestion.showCheckHint;
+      if (!_categoryTouched) {
+        // `label` adalah label model; state `_category` memakai nama kategori
+        // aplikasi, jadi id-nya yang dipetakan.
+        _category = kCategoryNameForId(suggestion.categoryId);
+      }
+    });
+  }
+
   Future<void> _pickCategory() async {
+    // Ketukan pada chip membatalkan saran yang mungkin masih tertunda, supaya
+    // pilihan pengguna tidak bertabrakan dengan timer.
+    _suggestDebounce?.cancel();
     final String? selected = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -1417,7 +1524,11 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
     if (selected == null || !mounted) {
       return;
     }
-    setState(() => _category = selected);
+    setState(() {
+      _category = selected;
+      _categoryTouched = true;
+      _checkHint = false;
+    });
   }
 
   void _submit() {
@@ -1443,6 +1554,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     return Container(
       decoration: BoxDecoration(
         color: AppColors.bg,
@@ -1490,6 +1602,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                 error: _nameError,
                 autofocus: true,
                 textCapitalization: TextCapitalization.words,
+                onChanged: _onNameChanged,
               ),
               const SizedBox(height: 14),
               Row(
@@ -1516,7 +1629,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                       label: 'Harga satuan',
                       controller: _price,
                       hint: '0',
-                      prefixText: 'Rp ',
+                      prefixText: '$currency ',
                       error: _priceError,
                       keyboardType: TextInputType.number,
                       inputFormatters: <TextInputFormatter>[
@@ -1559,6 +1672,27 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                   ),
                 ),
               ),
+              if (_checkHint) ...<Widget>[
+                const SizedBox(height: 8),
+                Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.info_outline,
+                      size: 13,
+                      color: AppColors.amber,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Kategori perlu dicek',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.amber,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 16),
               Container(
                 padding:
@@ -1578,7 +1712,7 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
                     ),
                     const Spacer(),
                     Text(
-                      rupiah(_subtotal),
+                      rupiah(_subtotal, symbol: currency),
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w700,

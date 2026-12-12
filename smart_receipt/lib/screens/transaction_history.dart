@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/currency_controller.dart';
 import '../navigation/app_nav.dart';
 import '../navigation/app_route.dart';
 import '../widgets/app_widgets.dart';
@@ -137,6 +138,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     final List<db.Receipt> results = _resultsFor(provider);
     final int total = provider.receipts.length;
     ThemeScope.watch(context);
+    CurrencyScope.watch(context);
 
     return Scaffold(
       key: ValueKey<AppPalette>(AppColors.palette),
@@ -199,7 +201,7 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
                   child: _ActiveFilterBar(
-                    summary: _filter.summary,
+                    summary: _filter.summaryOf(currencyController.symbol),
                     onClear: () =>
                         setState(() => _filter = _filter.clearAdvanced()),
                   ),
@@ -243,12 +245,9 @@ class _TransactionHistoryScreenState extends State<TransactionHistoryScreen> {
     }
 
     if (provider.receipts.isEmpty) {
-      return EmptyStateView(
+      return const EmptyStateView(
         title: 'Belum Ada Transaksi',
-        message: 'Mulai catat pengeluaran Anda dengan memindai struk pertama. '
-            'Hasilnya akan muncul di sini.',
-        actionLabel: 'Scan Struk Sekarang',
-        onAction: () => openScan(context),
+        message: 'Transaksi yang Anda catat akan muncul di sini.',
       );
     }
 
@@ -453,6 +452,7 @@ class _HistoryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final List<String> categories = <String>[
       for (final db.Transaction item in receipt.transactions)
         categoryName(item.categoryId),
@@ -559,7 +559,7 @@ class _HistoryCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: <Widget>[
                   Text(
-                    '-${rupiah(receipt.totalAmount.round())}',
+                    '-${rupiah(receipt.totalAmount.round(), symbol: currency)}',
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w700,

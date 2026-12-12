@@ -211,6 +211,7 @@ void main() {
     bool shadowRemoval = false,
     LocalContrastMode localContrast = LocalContrastMode.none,
     bool morphology = false,
+    bool despeckle = false,
   }) {
     return ImagePreprocessor(
       config: ImagePipelineConfig(
@@ -220,6 +221,7 @@ void main() {
         homography: false,
         morphology: morphology,
         deskewAfterCrop: false,
+        despeckle: despeckle,
       ),
     );
   }
@@ -347,11 +349,15 @@ void main() {
       // measures.
       final String src = await write(speckled, 'speckled.jpg');
 
-      final String withoutPath = await only().prepareBinarized(
+      // Despeckle dinonaktifkan di kedua arm supaya test ini benar-benar
+      // mengukur opening morfologi, bukan tahap despeckle yang berjalan
+      // sebelum binarisasi.
+      final String withoutPath = await only(despeckle: false).prepareBinarized(
         preparedPath: src,
         outputPath: '${tmp.path}/binary_raw.jpg',
       );
-      final String withPath = await only(morphology: true).prepareBinarized(
+      final String withPath = await only(morphology: true, despeckle: false)
+          .prepareBinarized(
         preparedPath: src,
         outputPath: '${tmp.path}/binary_morph.jpg',
       );

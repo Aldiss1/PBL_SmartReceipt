@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+
 /// Which local-contrast algorithm the pipeline applies.
 enum LocalContrastMode {
   /// No local contrast stage.
@@ -29,10 +30,14 @@ class ImagePipelineConfig {
     this.homography = true,
     this.morphology = true,
     this.deskewAfterCrop = true,
+    this.despeckle = true,
   });
 
   /// Median denoise, applied before sharpening.
   final bool denoise;
+
+  /// Outlier-gated despeckle + small-blob cleanup on the binarised variant.
+  final bool despeckle;
 
   /// Illumination flattening (divide each pixel by a blurred copy).
   final bool shadowRemoval;
@@ -57,6 +62,7 @@ class ImagePipelineConfig {
     homography: false,
     morphology: false,
     deskewAfterCrop: false,
+    despeckle: false,
   );
 
   /// Copy with selected stages overridden; used by the ablation harness.
@@ -67,6 +73,7 @@ class ImagePipelineConfig {
     bool? homography,
     bool? morphology,
     bool? deskewAfterCrop,
+    bool? despeckle,
   }) {
     return ImagePipelineConfig(
       denoise: denoise ?? this.denoise,
@@ -75,6 +82,7 @@ class ImagePipelineConfig {
       homography: homography ?? this.homography,
       morphology: morphology ?? this.morphology,
       deskewAfterCrop: deskewAfterCrop ?? this.deskewAfterCrop,
+      despeckle: despeckle ?? this.despeckle,
     );
   }
 }
@@ -664,10 +672,17 @@ class ImagePreprocessor {
     required String preparedPath,
     required String outputPath,
   }) async {
-    final img.Image? decoded = await _decode(preparedPath);
-    if (decoded == null) {
+    final img.Image? raw = await _decode(preparedPath);
+    if (raw == null) {
       return preparedPath;
     }
+    // No median pass here. A 3x3 median treats every pixel of a 1 px stroke as
+    // an outlier (its neighbours are paper-white) and replaces it with white,
+    // erasing exactly the faint thin print this last-resort path exists to
+    // recover. Speckle is instead removed *after* thresholding by
+    // `_removeSmallDarkBlobs`, which judges a whole connected component and so
+    // keeps a line while dropping an isolated dot.
+    final img.Image decoded = raw;
 
     final img.Image gray = img.grayscale(decoded);
     final img.Image binary = img.Image(
@@ -719,11 +734,18 @@ class ImagePreprocessor {
     }
 
     // Binarisation turns faint paper texture and JPEG ringing into isolated
-    // dark pixels. Opening removes components smaller than the structuring
-    // element (single-pixel speckle), then closing refills pinholes that the
-    // threshold punched inside real strokes.
+    // dark pixels. Closing refills pinholes the threshold punched inside real
+    // strokes.
+    //
+    // The *opening* (erode then dilate) is skipped when component despeckle is
+    // active: a 3x3 erosion deletes every stroke thinner than 3 px, which is
+    // exactly the faint thin print this path is meant to recover. `_removeSmallDarkBlobs`
+    // removes the same speckle by connected component, so it keeps a 1 px line
+    // (long) and drops an isolated dot (small in both axes).
     if (config.morphology) {
-      _morphologicalOpenInPlace(binary);
+      if (!config.despeckle) {
+        _morphologicalOpenInPlace(binary);
+      }
       _morphologicalCloseInPlace(binary);
     }
 
@@ -732,10 +754,96 @@ class ImagePreprocessor {
     // glyph. Clearing it keeps the recognizer focused on the receipt.
     _clearBorderConnectedDark(binary);
 
+    // Salt-and-pepper speckle that survived the threshold shows up as tiny
+    // isolated dark blobs. Removing them is what keeps the output clean even
+    // on coloured paper, where a single channel drift is enough to trip the
+    // threshold. The test is a small *bounding box*, not just area: a glyph
+    // stroke can also be a few pixels, but it is tall or wide, so it is kept.
+    if (config.despeckle) {
+      _removeSmallDarkBlobs(binary);
+    }
+
     final File out = File(outputPath);
     out.parent.createSync(recursive: true);
     await out.writeAsBytes(img.encodeJpg(binary, quality: 92));
     return outputPath;
+  }
+
+  /// Removes isolated speckle from a binarised image.
+  ///
+  /// A component is treated as salt when it is small in *both* dimensions
+  /// (`maxBox <= 6`, `area <= 24`): JPEG-smeared salt forms small roundish
+  /// clusters while real glyph strokes are either larger or long and thin, so
+  /// this criterion deletes the speckle without eating text — which a pure
+  /// area threshold does.
+  void _removeSmallDarkBlobs(img.Image binary) {
+    final int w = binary.width;
+    final int h = binary.height;
+    if (w < 3 || h < 3) {
+      return;
+    }
+    const int maxBox = 6;
+    const int maxArea = 24;
+    final int total = w * h;
+    final List<bool> visited = List<bool>.filled(total, false);
+    final List<int> stack = <int>[];
+    final List<int> component = <int>[];
+
+    for (int start = 0; start < total; start++) {
+      if (visited[start] || binary.getPixel(start % w, start ~/ w).r > 127) {
+        continue;
+      }
+      component.clear();
+      stack.clear();
+      visited[start] = true;
+      stack.add(start);
+      int minX = w;
+      int minY = h;
+      int maxX = -1;
+      int maxY = -1;
+
+      while (stack.isNotEmpty) {
+        final int current = stack.removeLast();
+        component.add(current);
+        final int cx = current % w;
+        final int cy = current ~/ w;
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+
+        void visit(int nx, int ny) {
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) {
+            return;
+          }
+          final int n = ny * w + nx;
+          if (visited[n] || binary.getPixel(nx, ny).r > 127) {
+            return;
+          }
+          visited[n] = true;
+          stack.add(n);
+        }
+
+        visit(cx - 1, cy);
+        visit(cx + 1, cy);
+        visit(cx, cy - 1);
+        visit(cx, cy + 1);
+      }
+
+      final int boxW = maxX - minX + 1;
+      final int boxH = maxY - minY + 1;
+      final bool isSpeck =
+          component.length <= maxArea && boxW <= maxBox && boxH <= maxBox;
+      if (!isSpeck) {
+        continue; // glyph stroke, keep it
+      }
+      for (final int pixel in component) {
+        final img.Pixel p = binary.getPixel(pixel % w, pixel ~/ w);
+        p.r = 255;
+        p.g = 255;
+        p.b = 255;
+      }
+    }
   }
 
   /// Flood-fills dark pixels that touch the frame border to white.

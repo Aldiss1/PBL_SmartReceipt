@@ -41,7 +41,13 @@ String _normalize(String s) =>
 /// OCR mangles characters (`250S` -> `2505`), so an exact compare would report
 /// a failure for every item. An expected name counts as found when its
 /// normalised form is a substring of a parsed name, or the other way round for
-/// heavily abbreviated receipts.
+/// heavily abbreviated receipts. Failing both, a near miss still counts when
+/// at least 84% of the reference's characters survive: ML Kit's `TETUR AYAM
+/// NEGERT` for `TELUR AYAM NEGERI` is three substitutions over 19 characters
+/// and used to be reported as a total miss — under-counting by exactly the
+/// errors the pipeline has already fixed. `SABUN` for `SUSU` is nowhere near
+/// and stays a miss. The threshold and its mirror test live together:
+/// `test/ocr_harness_match_test.dart`.
 int _matched(List<String> expected, List<String> parsed) {
   final List<String> haystack = parsed.map(_normalize).toList();
   int hits = 0;
@@ -50,13 +56,21 @@ int _matched(List<String> expected, List<String> parsed) {
     if (needle.isEmpty) {
       continue;
     }
-    if (haystack.any(
-        (String p) => p.contains(needle) || needle.contains(p) && p.length >= 4)) {
+    if (haystack.any((String p) =>
+        p.contains(needle) ||
+        (needle.contains(p) && p.length >= 4) ||
+        1 - editDistance(needle.split(''), p.split('')) / needle.length >=
+            _fuzzyNameThreshold)) {
       hits++;
     }
   }
   return hits;
 }
+
+/// Normalised characters that may still differ for an expected name to count
+/// as found: 3 substitutions over `TELURAYAMNEGERI` (84.2%) pass, 2 over
+/// `SUSU` (0%) never do.
+const double _fuzzyNameThreshold = 0.84;
 
 /// Downloads [name] from the host into [dir], or fails with a message that says
 /// how to start the server.
@@ -164,6 +178,9 @@ Future<void> runReceiptSet(
   total      : ${p.total} / $wantTotal ${totalOk ? 'OK' : 'MISMATCH'}'
   subtotal   : ${p.itemsTotal}  discount ${p.discountTotal}  tax ${p.taxTotal}
   source     : ${p.source}   raw lines ${scan.raw.lineCount}
+  candidates : ${p.candidateSources.join(', ')}
+  scores     : ${p.candidateScores.join(', ')}
+  rejected   : ${p.rejectedWithoutNumbers} baris tanpa angka
   photo      : $photo
   parsed     : ${got.map((String n) => '"$n"').join(', ')}
   missing    : ${expected.where((String e) => !got.any((String g) => _normalize(g).contains(_normalize(e)))).toList()}

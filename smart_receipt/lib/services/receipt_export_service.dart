@@ -16,8 +16,7 @@ import '../models/receipt_model.dart';
 class ReceiptExportService {
   /// Overrides where the file is written. Defaults to the temp directory.
   ///
-  /// A setter rather than a constructor argument, matching
-  /// `CorrectionTrainingService.outputDirectory`, so tests can point the service
+  /// A setter rather than a constructor argument so tests can point the service
   /// at a throwaway folder.
   Directory? _outputDirectory;
   set outputDirectory(Directory directory) => _outputDirectory = directory;

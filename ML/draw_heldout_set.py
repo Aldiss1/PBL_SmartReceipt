@@ -10,8 +10,9 @@ exactly how each one was drawn, so a fresh clone can rebuild them.
 
 Each set is ten receipts drawn with a fixed seed from the CORD v2 validation
 receipts that carry at least two annotated menu items, excluding every receipt
-used by an earlier set. Sets A, B and C were each used to find and fix defects,
-so only set D is still held out.
+used by an earlier set. Sets A, B and C were each used to find and fix defects
+and set D was measured against the parser that has since been rebuilt, so set E
+is the current held-out set and is the number to quote.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ SETS = [
     ("heldout_b", 7, "B", "valb"),
     ("heldout_c", 2026, "C", "valc"),
     ("heldout_d", 2027, "D", "vald"),
+    ("heldout_e", 2028, "E", "vale"),
 ]
 
 

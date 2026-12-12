@@ -48,6 +48,8 @@ test_file_for() {
     heldout_b) echo "integration_test/ocr_heldout_b_test.dart" ;;
     heldout_c) echo "integration_test/ocr_heldout_c_test.dart" ;;
     heldout_d) echo "integration_test/ocr_heldout_d_test.dart" ;;
+    heldout_e) echo "integration_test/ocr_heldout_e_test.dart" ;;
+    heldout_wrinkle) echo "integration_test/ocr_heldout_wrinkle_test.dart" ;;
     *)         return 1 ;;
   esac
 }

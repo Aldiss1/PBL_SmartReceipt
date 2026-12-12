@@ -1685,4 +1685,220 @@ void main() {
       expect(p.paymentMethod, 'Debit');
     });
   });
+
+  group('toleransi salah baca OCR (port raka, aditif)', () {
+    final ReceiptParser parser = ReceiptParser();
+
+    test('T0TAl / TOTAl tetap dikenali sebagai baris total', () {
+      // Aplikasi menjalankan corrector sebelum parser (ocr_service), jadi
+      // bentuk digit-mangled diperbaiki di sana; parser menerima hasilnya.
+      final ParsedReceipt p = parser.parse(correctOcrText(_raw(<String>[
+        'INDOMARET',
+        'AQUA 600ML 5.000',
+        'T0TAl 5.000',
+        'TUNAI 10.000',
+      ])));
+      expect(p.items, hasLength(1));
+      expect(p.total, 5000);
+      expect(p.itemsTotal, 5000);
+    });
+
+    test('baris KEMBALI AN tidak menjadi item', () {
+      final ParsedReceipt p = parser.parse(_raw(<String>[
+        'INDOMARET',
+        'AQUA 600ML 5.000',
+        'TUNAI 10.000',
+        'KEMBALI AN 5.000',
+      ]));
+      final List<String> names =
+          p.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(names.any((String n) => n.contains('KEMBALI')), isFalse);
+      expect(names.any((String n) => n.contains('5.000')), isFalse);
+    });
+
+    test('TOTAL Iter tidak menjadi item', () {
+      final ParsedReceipt p = parser.parse(_raw(<String>[
+        'INDOMARET',
+        'AQUA 600ML 5.000',
+        'TOTAL Iter 1',
+      ]));
+      final List<String> names =
+          p.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(names.any((String n) => n.contains('ITER')), isFalse);
+      expect(p.items, hasLength(1));
+    });
+
+    test('baris footer setelah item pertama tidak bocor sebagai item', () {
+      final ParsedReceipt p = parser.parse(correctOcrText(_raw(<String>[
+        'INDOMARET',
+        'AQUA 600ML 5.000',
+        'T0TAL 5.000',
+        'REGULER 50.700',
+      ])));
+      final List<String> names =
+          p.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(names.any((String n) => n.contains('REGULER')), isFalse,
+          reason: 'baris di bawah TOTAL tidak boleh jadi item');
+    });
+
+    test('Alfamidi lebih spesifik daripada Alfamart', () {
+      final ParsedReceipt p = parser.parse(correctOcrText(_raw(<String>[
+        'ALFAMIDI',
+        'AQUA 600ML 5.000',
+        'T0TAL 5.000',
+      ])));
+      expect(p.store, 'Alfamidi');
+    });
+  });
+
+  group('scan Indomaret nyata: alamat dan VOUCHER salah baca', () {
+    /// Kotak persis yang dikembalikan ML Kit untuk satu struk Indomaret yang
+    /// difoto lewat kamera emulator. OCR membaca `VOUCHER` sebagai `VQUCHER`
+    /// (O -> Q) dan membiarkan baris alamat utuh dengan kode pos 65141.
+    final OcrRawResult raw = OcrRawResult(
+      lines: <OcrLine>[
+        for (final (double l, double t, double r, double b, String text)
+            in <(double, double, double, double, String)>[
+          (441, 27, 478, 46, 'tat'),
+          (352, 42, 494, 76, 'IOndsmae)'),
+          (157, 92, 247, 128, 'AWA TiMURE'),
+          (103, 107, 130, 131, 'ANO'),
+          (124, 114, 274, 141, '13128iaca16520'),
+          (133, 149, 314, 177, 'SAXOPHONE JMALANG'),
+          (99, 180, 381, 218, 'L SAXOFONE NO., JAT IMULYO'),
+          (67, 221, 423, 252, 'NEC LOVOKVARU, KOTA MALANG,  65141'),
+          (17, 293, 466, 325, '17.11.26-20:55/4.6.0/FSMB-9494901/6RACI/01'),
+          (15, 368, 228, 396, 'NU/FNLY CLN PRTC3#1S'),
+          (284, 368, 360, 395, '1 18800'),
+          (408, 365, 470, 391, '18.800'),
+          (264, 407, 358, 429, 'VQUCHER :'),
+          (398, 401, 468, 428, '4.000'),
+          (16, 442, 228, 467, 'NUUO FNLY NR 3X110 &'),
+          (286, 439, 361, 467, '1 18800'),
+          (408, 440, 471, 463, '18.800'),
+          (264, 478, 470, 500, 'VQUCHER :  4.000'),
+          (19, 512, 229, 538, "IDM F/T ZPLY 3X180'S"),
+          (284, 510, 359, 538, '1 24500'),
+          (408, 514, 472, 535, '24.500'),
+          (17, 549, 231, 573, 'ENINA BS F/MS 100 NL'),
+          (277, 546, 359, 572, '1 38600'),
+          (407, 548, 470, 571, '38.600'),
+          (265, 582, 358, 605, 'VOUCHER :'),
+          (399, 585, 470, 607, '6.700'),
+          (202, 649, 357, 679, 'TOTAL BELAN JA :'),
+          (406, 654, 471, 676, '86.000'),
+          (244, 721, 358, 746, 'NON TUNAI :'),
+          (406, 723, 470, 748, '86.000'),
+          (240, 756, 369, 783, 'ANDA HENAT:'),
+          (408, 757, 470, 780, '14.700'),
+          (22, 794, 53, 815, 'PPN'),
+          (108, 788, 360, 820, ':DPP= 83, 161 PPN=  9.979'),
+          (23, 823, 221, 853, 'HARGA JUAL  1 90.721'),
+          (75, 861, 425, 888, 'OR BRI-TRXID:FSM82611172055460101'),
+          (23, 892, 502, 922, 'NO2******s*AAAG,PURCHASE :86,000'),
+          (98, 935, 305, 963, 'LAYANAN KONSUMEN'),
+          (40, 951, 372, 983, 'hSWA 0811.1500.280 TELP  1500280'),
+          (75, 974, 339, 1002, 'KOWTAk g INDOMARE E CO ID'),
+          (78, 991, 332, 1025, 'SELANJA LEBIHH MUDAH DI'),
+          (135, 1013, 288, 1044, 'KLIKINDOMARET'),
+          (101, 1028, 346, 1069, 'AES ONGKIR 1 JAM SAMPAI'),
+        ])
+          OcrLine(text: text, left: l, top: t, right: r, bottom: b),
+      ],
+      fullText: '(lihat kotak)',
+    );
+
+    late ParsedReceipt parsed;
+    setUpAll(() => parsed = ReceiptParser().parse(correctOcrText(raw)));
+
+    test('baris alamat dengan kode pos bukan item', () {
+      final List<String> names =
+          parsed.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(
+        names.any((String n) => n.contains('MALANG') || n.contains('LOVOKVARU')),
+        isFalse,
+        reason: 'alamat toko tidak boleh menjadi produk',
+      );
+    });
+
+    test('VQUCHER (VOUCHER salah baca) adalah diskon, bukan item', () {
+      final List<String> names =
+          parsed.items.map((ParsedItem i) => i.name.toUpperCase()).toList();
+      expect(
+        names.any((String n) => n.contains('QUCHER') || n.contains('OUCHER')),
+        isFalse,
+        reason: 'baris voucher bukan produk',
+      );
+      // 4.000 + 4.000 + 6.700
+      expect(parsed.discountTotal, 14700);
+    });
+
+    test('empat produk terbaca dan totalnya cocok dengan struk', () {
+      expect(parsed.items, hasLength(4));
+      expect(
+        parsed.items.map((ParsedItem i) => i.lineTotal).toList(),
+        <int>[18800, 18800, 24500, 38600],
+      );
+      expect(parsed.total, 86000);
+      expect(parsed.itemsTotal - parsed.discountTotal, 86000);
+    });
+  });
+
+  group('item dengan bacaan OCR meragukan', () {
+    /// Satu nama produk dibaca dengan confidence rendah (0.30), tiga lainnya
+    /// jelas (0.95). Semua angka masuk akal dan totalnya cocok, sehingga satu-
+    /// satunya alasan untuk menandai item pertama adalah confidence OCR-nya.
+    final OcrRawResult raw = OcrRawResult(
+      lines: <OcrLine>[
+        OcrLine(
+          text: 'NU/FNLY CLN PRTC3#1S',
+          left: 15,
+          top: 368,
+          right: 228,
+          bottom: 396,
+          confidence: 0.30,
+        ),
+        OcrLine(text: '1 18800', left: 284, top: 368, right: 360, bottom: 395, confidence: 0.95),
+        OcrLine(text: '18.800', left: 408, top: 365, right: 470, bottom: 391, confidence: 0.95),
+        OcrLine(text: 'IDM F/T ZPLY 3X180', left: 19, top: 512, right: 229, bottom: 538, confidence: 0.95),
+        OcrLine(text: '1 24500', left: 284, top: 510, right: 359, bottom: 538, confidence: 0.95),
+        OcrLine(text: '24.500', left: 408, top: 514, right: 472, bottom: 535, confidence: 0.95),
+        OcrLine(text: 'TOTAL', left: 202, top: 649, right: 357, bottom: 679, confidence: 0.95),
+        OcrLine(text: '43300', left: 406, top: 654, right: 471, bottom: 676, confidence: 0.95),
+      ],
+      fullText: '(lihat kotak)',
+    );
+
+    late ParsedReceipt parsed;
+    setUpAll(() => parsed = ReceiptParser().parse(raw));
+
+    test('confidence baris nama sampai ke item', () {
+      expect(parsed.items, hasLength(2));
+      expect(parsed.items.first.confidence, 0.30);
+      expect(parsed.items.last.confidence, 0.95);
+    });
+
+    test('item di bawah ambang ditandai perlu periksa bacaan', () {
+      expect(parsed.items.first.needsReadingReview, isTrue);
+      expect(parsed.items.last.needsReadingReview, isFalse);
+    });
+
+    test('item tanpa sumber confidence tidak ditandai', () {
+      // Jalur teks polos tidak membawa confidence: tidak boleh ditandai
+      // hanya karena tidak terukur.
+      final ParsedReceipt plain = ReceiptParser().parse(
+        OcrRawResult(
+          lines: const <OcrLine>[
+            OcrLine(text: 'SABUN 85G', left: 0, top: 0, right: 100, bottom: 18),
+            OcrLine(text: '1 5000', left: 0, top: 20, right: 100, bottom: 38),
+            OcrLine(text: 'TOTAL', left: 0, top: 40, right: 100, bottom: 58),
+            OcrLine(text: '5000', left: 0, top: 60, right: 100, bottom: 78),
+          ],
+          fullText: 'SABUN 85G\n1 5000\nTOTAL\n5000',
+        ),
+      );
+      expect(plain.items.single.confidence, isNull);
+      expect(plain.items.single.needsReadingReview, isFalse);
+    });
+  });
 }

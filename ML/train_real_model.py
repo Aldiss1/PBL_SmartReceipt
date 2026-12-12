@@ -4,7 +4,7 @@ Usage:
   python -m pip install -r requirements.txt
   python train_real_model.py --base Dataset_SmartReceipt_Sintetis.csv \
       --catalog Dataset_Katalog_Indonesia_Sintetis_v1.csv \
-      --output model_kategori_produk.json
+      --output model_kategori_linear.json
 
 Semua resep pelatihan ada di `training.py`, yang juga dipakai notebook laporan,
 sehingga keduanya menghasilkan artefak yang sama.
@@ -29,6 +29,7 @@ import joblib
 import pandas as pd
 from sklearn.metrics import accuracy_score, classification_report, f1_score
 
+import export_linear as E
 import training as T
 from preprocessing import PREPROCESSING_VERSION, TextPreprocessor
 
@@ -77,16 +78,11 @@ def main() -> None:
         default=None,
         help="Override tabel aturan preprocessing (default: assets/text_normalization_id.json)",
     )
-    parser.add_argument("--output", type=Path, default=Path("model_kategori_produk.json"))
     parser.add_argument(
-        "--ngram", type=int, nargs=2, default=list(T.DEFAULT_PARAMS["ngram"])
+        "--output", type=Path, default=Path("model_kategori_linear.json")
     )
-    parser.add_argument("--alpha", type=float, default=T.DEFAULT_PARAMS["alpha"])
-    parser.add_argument(
-        "--fit-prior",
-        action=argparse.BooleanOptionalAction,
-        default=T.DEFAULT_PARAMS["fit_prior"],
-    )
+    parser.add_argument("--C", type=float, default=T.DEFAULT_PARAMS["C"])
+    parser.add_argument("--max-iter", type=int, default=T.DEFAULT_PARAMS["max_iter"])
     parser.add_argument("--noise-copies", type=int, default=T.DEFAULT_NOISE_COPIES)
     parser.add_argument(
         "--real-noise-copies",
@@ -95,20 +91,22 @@ def main() -> None:
         help="Salinan ber-noise untuk data --real-train (0 = tanpa augmentasi)",
     )
     parser.add_argument(
-        "--review-margin",
+        "--review-threshold",
         type=float,
         default=None,
-        help="Patok margin review manual; default dikalibrasi pada data validasi",
+        help=(
+            "Patok probabilitas top-1 untuk review manual (0-1); "
+            "default dikalibrasi pada data validasi"
+        ),
     )
-    parser.add_argument("--target-accept-accuracy", type=float, default=0.95)
+    parser.add_argument("--target-accept-accuracy", type=float, default=0.92)
     parser.add_argument("--min-coverage", type=float, default=0.60)
     args = parser.parse_args()
 
     preprocessor = TextPreprocessor(args.rules)
     params = {
-        "ngram": tuple(args.ngram),
-        "alpha": args.alpha,
-        "fit_prior": args.fit_prior,
+        "C": args.C,
+        "max_iter": args.max_iter,
     }
 
     base = load_csv(args.base, preprocessor)
@@ -188,27 +186,27 @@ def main() -> None:
             )
         )
 
-    # --- Margin review: dikalibrasi di validasi, dicek di test --------------
-    if args.review_margin is not None:
-        review_margin = float(args.review_margin)
-        print(f"\n[review] margin dipatok manual: {review_margin}")
+    # --- Ambang review: dikalibrasi di validasi, dicek di test --------------
+    if args.review_threshold is not None:
+        review_threshold = float(args.review_threshold)
+        print(f"\n[review] ambang dipatok manual: {review_threshold}")
     else:
-        review_margin, table = T.calibrate_review_margin(
+        review_threshold, table = T.calibrate_review_threshold(
             model,
             validation,
             target_accuracy=args.target_accept_accuracy,
             min_coverage=args.min_coverage,
         )
-        print(f"\n[review] margin terpilih dari validasi: {review_margin}")
+        print(f"\n[review] ambang terpilih dari validasi: {review_threshold}")
         print(table.to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     for name, frame in (("validation", validation), ("test", test)):
-        coverage, accuracy = T.review_report(model, frame, review_margin)
+        coverage, accuracy = T.review_report(model, frame, review_threshold)
         print(
             f"[review] {name}: coverage={coverage:.1%}, "
             f"accuracy_diterima={accuracy:.1%}"
         )
     if real_test is not None:
-        coverage, accuracy = T.review_report(model, real_test, review_margin)
+        coverage, accuracy = T.review_report(model, real_test, review_threshold)
         print(
             f"[review] real test: coverage={coverage:.1%}, "
             f"accuracy_diterima={accuracy:.1%}"
@@ -229,13 +227,19 @@ def main() -> None:
         real_train=real_train,
         real_noise_copies=args.real_noise_copies,
     )
-    T.export_model(final_model, args.output, review_margin)
+    E.export_linear_model(final_model, args.output, review_threshold)
     joblib.dump(final_model, args.output.with_suffix(".joblib"))
+    union = final_model.named_steps["features"]
+    block_sizes = {
+        name: len(vectorizer.vocabulary_)
+        for name, vectorizer in union.transformer_list
+    }
     print(
         f"\nExported {args.output} dan {args.output.with_suffix('.joblib')}\n"
-        f"  preprocessing={PREPROCESSING_VERSION} review_margin={review_margin}\n"
-        f"  vocab={len(final_model.named_steps['tfidf'].vocabulary_)} "
-        f"train_rows={len(final_training)}"
+        f"  preprocessing={PREPROCESSING_VERSION} "
+        f"review_threshold={review_threshold}\n"
+        f"  vocab word={block_sizes['word']} char_wb={block_sizes['char_wb']} "
+        f"total={sum(block_sizes.values())} train_rows={len(final_training)}"
     )
 
 

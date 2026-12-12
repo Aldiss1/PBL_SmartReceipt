@@ -76,7 +76,16 @@ class OcrService {
           sourcePath: sourcePath,
           outputPath: preparedPath,
         );
-      } catch (e) {
+      } catch (e, st) {
+        // Keep the cause in the device log: the user-facing message is
+        // deliberately generic, but without this line a gallery failure is
+        // undiagnosable from the field.
+        developer.log(
+          'Preprocessing failed for $sourcePath',
+          name: 'OcrService',
+          error: e,
+          stackTrace: st,
+        );
         throw OcrFailure(
           'Gambar tidak dapat diproses.',
           hint: 'Pastikan file gambar valid lalu coba lagi.',

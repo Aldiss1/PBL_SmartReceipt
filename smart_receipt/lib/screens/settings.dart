@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/currency_controller.dart';
 import '../navigation/app_nav.dart';
 import '../widgets/app_widgets.dart';
 import '../theme/theme_controller.dart';
@@ -29,6 +30,65 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _onThemeChanged() {
     if (mounted) {
       setState(() {});
+    }
+  }
+
+  /// Bottom-sheet picker for the display currency. Only the symbol changes —
+  /// amounts are never converted — and the choice persists via the controller.
+  Future<void> _pickCurrency(BuildContext context) async {
+    final String? picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.bg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (BuildContext ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(22, 18, 22, 10),
+              child: Text(
+                'Pilih Mata Uang',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+              child: Text(
+                'Hanya simbol yang berubah, nilai tidak dikonversi.',
+                style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+              ),
+            ),
+            for (final CurrencyOption option in currencyController.options)
+              ListTile(
+                leading: SizedBox(
+                  width: 48,
+                  child: Text(
+                    option.symbol,
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                title: Text(option.label),
+                trailing: option.code == currencyController.code
+                    ? Icon(Icons.check_circle, color: AppColors.green)
+                    : null,
+                onTap: () => Navigator.pop(ctx, option.code),
+              ),
+            const SizedBox(height: 8),
+          ],
+          ),
+        ),
+      ),
+    );
+    if (picked != null) {
+      await currencyController.setCode(picked);
+      if (mounted) {
+        setState(() {});
+      }
     }
   }
 
@@ -70,10 +130,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onChanged: themeController.setDark,
                         ),
                         const _Divider(),
-                        const _LinkTile(
+                        _LinkTile(
                           icon: Icons.payments_outlined,
                           title: 'Mata Uang',
-                          trailingText: 'IDR (Rp)',
+                          trailingText:
+                              '${currencyController.code.toUpperCase()} (${currencyController.symbol})',
+                          onTap: () => _pickCurrency(context),
                         ),
                         const _Divider(),
                         const _LinkTile(
@@ -200,15 +262,20 @@ class _LinkTile extends StatelessWidget {
     required this.icon,
     required this.title,
     this.trailingText,
+    this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String? trailingText;
 
+  /// Optional: when set the whole tile is tappable (currency picker). Tiles
+  /// without it stay inert and lose the ripple.
+  final VoidCallback? onTap;
+
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    final Widget row = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Row(
         children: <Widget>[
@@ -235,9 +302,18 @@ class _LinkTile extends StatelessWidget {
               trailingText!,
               style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
             ),
+          if (onTap != null) const SizedBox(width: 4),
+          if (onTap != null)
+            Icon(
+              Icons.chevron_right,
+              size: 18,
+              color: AppColors.textMuted,
+            ),
         ],
       ),
     );
+    if (onTap == null) return row;
+    return InkWell(onTap: onTap, child: row);
   }
 }
 

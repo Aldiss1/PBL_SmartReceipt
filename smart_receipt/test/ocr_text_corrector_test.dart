@@ -56,6 +56,23 @@ void main() {
       test('QR1S → QRIS', () {
         expect(_fix('QR1S  33.900'), contains('QRIS'));
       });
+
+      test('0isC → DISC (port raka)', () {
+        expect(_fix('TOTAL 0isC.'), contains('DISC'));
+        expect(_fix('TOTAL 0isC.'), isNot(contains('0isC')));
+      });
+
+      test('KEMBALI AN → KEMBALIAN (port raka)', () {
+        expect(_fix('KEMBALI AN 5.000'), contains('KEMBALIAN'));
+      });
+
+      test('TOTAL Iter → TOTAL ITEM (port raka)', () {
+        expect(_fix('TOTAL Iter 2'), contains('TOTAL ITEM'));
+      });
+
+      test('nominal bertanda minus tetap terbaca (port raka)', () {
+        expect(_fix('Disc.-4,800'), contains('DISC'));
+      });
     });
 
     // -----------------------------------------------------------------------
@@ -261,9 +278,110 @@ void main() {
       }
     });
 
+    test('a pack size whose number starts the token is left alone', () {
+      // The digit is at a word boundary with a letter on one side, which the
+      // digit→letter rule treated as an OCR misread: `1L` became `IL`, `1KG`
+      // became `IKG`, `2PCS` became `ZPCS`. These are correct readings, and
+      // damaging them loses real item names.
+      for (final String name in <String>[
+        'SUSU UHT ULTRA 1L',
+        'TELUR AYAM NEGERI 1KG',
+        'BTR ABC AA 2PCS',
+        'SHAMPO CLEAR 170ML',
+        'SARI ROTI TAWAR 400G',
+        'SABUN 300ML',
+      ]) {
+        expect(_fix(name), contains(name), reason: '$name must not be altered');
+      }
+    });
+
+    test('a pack size survives next to the price on the same line', () {
+      expect(_fix('SUSU UHT ULTRA 1L  22.500'), contains('SUSU UHT ULTRA 1L'));
+      expect(_fix('BTR ABC AA 2PCS  9.900'), contains('BTR ABC AA 2PCS'));
+    });
+
+    test('digit → letter still fixes a name that is not a pack size', () {
+      // The mask must not become a blanket exemption for leading digits.
+      expect(_fix('1NDOMIE GORENG  3.500'), contains('INDOMIE GORENG'));
+      expect(_fix('SAB0N LIFEBUOY  5.000'), contains('SABON LIFEBUOY'));
+      expect(_fix('1 SOT0 MEDAN-NASI  59.500'), contains('SOTO'));
+    });
+
+    test('a unit letter misread as a lookalike is repaired', () {
+      // ML Kit read the `G` of `65G` as `C`. Only a documented single-letter
+      // confusion is rewritten, and only when the result is a real unit.
+      expect(_fix('KOPI KAPAL API 65C  12.500'), contains('KOPI KAPAL API 65G'));
+      expect(_fix('KOPI KAPAL API 65C'), contains('65G'));
+    });
+
+    test('a two-letter unit is never guessed at', () {
+      // `cc` is a real unit, so `600CC` must not be "repaired" into `600CG`.
+      expect(_fix('OLI MOTOR 600CC'), contains('600CC'));
+      expect(_fix('AQUA 600ML'), contains('600ML'));
+    });
+
+    test('a pack size split by a space is rejoined', () {
+      // ML Kit read `170ML` as `17 OML`: the zero drifted into its own token and
+      // became a letter. Joining the tokens must happen before the line is split
+      // into name and numbers, otherwise `250 S` lands in the numbers column.
+      expect(_fix('SHAMPO CLEAR 17 OML  22.500'), contains('SHAMPO CLEAR 170ML'));
+      expect(_fix('TISSUE PASEO 250 S  22.500'), contains('TISSUE PASEO 250S'));
+      expect(_fix('AQUA 600 ML  5.000'), contains('AQUA 600ML'));
+      expect(_fix('SUSU UHT ULTRA 1 L  22.500'), contains('SUSU UHT ULTRA 1L'));
+      expect(_fix('SABUN 85 G'), contains('SABUN 85G'));
+      expect(_fix('BTR ABC AA 2 PCS'), contains('BTR ABC AA 2PCS'));
+    });
+
+    test('a word unit is not glued to its number', () {
+      // `lembar` and `sheet` are words, not symbols: `2 LEMBAR` reads better
+      // with the space, and gluing them would corrupt a correct line.
+      expect(_fix('TISU PASEO 250 LEMBAR'), contains('250 LEMBAR'));
+      expect(_fix('KERTAS 1 SHEET'), contains('1 SHEET'));
+    });
+
+    test('a split pack size must not swallow an amount', () {
+      // `TELUR 1 500` is a 1500 price next to TELUR, not a 1L pack size.
+      expect(_fix('TELUR 1 500'), isNot(contains('1500')));
+    });
+
     test('a subtotal split by OCR is rejoined', () {
       // `SUB TOTAL` came back as `Sub Tota l`.
       expect(_fix('Sub Tota l 60.454'), contains('SUB TOTAL'));
+    });
+  });
+
+  group('confidence per baris dipertahankan', () {
+    test('koreksi teks tidak menghapus confidence ML Kit', () {
+      // ML Kit melaporkan confidence per baris dan parser memakainya untuk
+      // menandai item yang bacaannya meragukan. Koreksi teks hanya boleh
+      // mengubah teks, bukan skor: kalau skor ikut hilang, penanda itu tidak
+      // pernah muncul di perangkat.
+      final OcrRawResult raw = OcrRawResult(
+        lines: const <OcrLine>[
+          OcrLine(
+            text: 'SUSU 1 LITER',
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 18,
+            confidence: 0.31,
+          ),
+          OcrLine(
+            text: 'TOTAL 1O.OOO',
+            left: 0,
+            top: 22,
+            right: 100,
+            bottom: 40,
+            confidence: 0.88,
+          ),
+        ],
+        fullText: 'SUSU 1 LITER\nTOTAL 1O.OOO',
+      );
+
+      final OcrRawResult corrected = correctOcrText(raw);
+
+      expect(corrected.lines.first.confidence, 0.31);
+      expect(corrected.lines.last.confidence, 0.88);
     });
   });
 }

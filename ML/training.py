@@ -16,29 +16,36 @@ Protokol yang dijaga modul ini:
 * baris val/test yang teks mentahnya identik dengan train dibuang,
 * model evaluasi dilatih pada train saja,
 * model produksi dilatih pada train + val, tidak pernah menyentuh test,
-* ambang "Perlu Review" dikalibrasi pada validasi memakai margin log-odds.
+* ambang "Perlu Review" dikalibrasi pada validasi memakai probabilitas softmax
+  top-1 (bukan margin log-odds, yang merupakan kompensasi saturasi Naive Bayes).
 """
 
 from __future__ import annotations
 
-import json
 import random
-from pathlib import Path
+import warnings
+from typing import Callable
 
 import numpy as np
 import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import Pipeline
+from sklearn.svm import SVC
 
-from preprocessing import PREPROCESSING_VERSION, TextPreprocessor
+from features import build_features
+from preprocessing import TextPreprocessor
 
 SEED = 42
 
-#: Konfigurasi terpilih dari grid tuning pada data validasi (notebook §4).
-#: Notebook memilih ini lewat grid; CLI memakainya sebagai default, sehingga
-#: keduanya menghasilkan artefak yang sama.
-DEFAULT_PARAMS: dict = {"ngram": (2, 5), "alpha": 0.01, "fit_prior": False}
+#: Konfigurasi pengklasifikasi terpilih. `C` berasal dari grid Task 3
+#: (`compare_models.py --c-grid`, C ∈ {0.5, 1, 2, 4, 8}) yang dipilih lewat
+#: 3-fold StratifiedKFold atas `real_struk_train.csv` — bukan dari set uji.
+#: Syaratnya: `synthetic_acc_15` tidak turun lebih dari 0,01 di bawah baseline
+#: Naive Bayes (0,721), lalu ambil rata-rata akurasi CV struk asli tertinggi.
+#: Ubah di sini agar CLI dan notebook memakai konfigurasi yang sama.
+DEFAULT_PARAMS: dict = {"C": 1.0, "max_iter": 3000}
 
 #: Jumlah salinan ber-noise per baris latih. Augmentasi hanya untuk training.
 DEFAULT_NOISE_COPIES = 6
@@ -219,25 +226,173 @@ def exclude_products(frame: pd.DataFrame, forbidden: set[str]) -> pd.DataFrame:
 # Model
 # ---------------------------------------------------------------------------
 def build_model(
-    ngram: tuple[int, int] = (2, 4),
-    alpha: float = 0.01,
-    fit_prior: bool = False,
-    max_features: int = 20000,
+    C: float = DEFAULT_PARAMS["C"],
+    max_iter: int = DEFAULT_PARAMS["max_iter"],
 ) -> Pipeline:
+    """Regresi logistik multinomial (softmax) di atas fitur union.
+
+    Fitur berasal dari `features.build_features()`: blok `word` (1–2 gram) dan
+    `char_wb` (2–5 gram), masing-masing berbobot 1/akar(2). Nama langkah
+    (`features`, `clf`) adalah kontrak dengan eksportir JSON.
+    """
+    return Pipeline(
+        [
+            ("features", build_features()),
+            (
+                "clf",
+                LogisticRegression(C=C, max_iter=max_iter, solver="lbfgs"),
+            ),
+        ]
+    )
+
+
+def build_nb_model() -> Pipeline:
+    """Resep Naive Bayes lama, apa adanya — pembanding di laporan.
+
+    Ini konfigurasi produksi sebelum Task 3: `char_wb` 2–5 gram, 20.000 fitur,
+    `sublinear_tf`, `alpha=0.01`, `fit_prior=False`. Dipakai hanya oleh
+    `MODEL_VARIANTS["nb_char"]`, tidak pernah diekspor.
+    """
     return Pipeline(
         [
             (
                 "tfidf",
                 TfidfVectorizer(
                     analyzer="char_wb",
-                    ngram_range=ngram,
+                    ngram_range=(2, 5),
                     sublinear_tf=True,
-                    max_features=max_features,
+                    max_features=20000,
                 ),
             ),
-            ("nb", MultinomialNB(alpha=alpha, fit_prior=fit_prior)),
+            ("nb", MultinomialNB(alpha=0.01, fit_prior=False)),
         ]
     )
+
+
+def build_lr_char_model(
+    C: float = DEFAULT_PARAMS["C"],
+    max_iter: int = DEFAULT_PARAMS["max_iter"],
+) -> Pipeline:
+    """LR di atas `char_wb` saja — pembanding, bukan konfigurasi produksi.
+
+    Memisahkan sumbangan fitur union dari sumbangan pengklasifikasi: bila
+    `lr_char` ≈ `lr_union`, kenaikan akurasi datang dari LR; bila `lr_union`
+    jauh lebih tinggi, fitur `word` yang berperan.
+    """
+    return Pipeline(
+        [
+            (
+                "tfidf",
+                TfidfVectorizer(
+                    analyzer="char_wb",
+                    ngram_range=(2, 5),
+                    sublinear_tf=True,
+                    max_features=20000,
+                ),
+            ),
+            (
+                "clf",
+                LogisticRegression(C=C, max_iter=max_iter, solver="lbfgs"),
+            ),
+        ]
+    )
+
+
+def build_svm_rbf_model(
+    C: float = 10.0,
+    gamma: str | float = "scale",
+) -> Pipeline:
+    """SVM RBF di atas fitur union — pembanding dari notebook Rijal.
+
+    Hyperparameter (C=10, gamma="scale") adalah konfigurasi *baseline* sel
+    kedua `uts/rijal_svm_rbf.ipynb` (notebook itu ada di branch `main`, tidak
+    ikut di branch ini). Notebook Rijal sendiri akhirnya memakai hasil grid
+    `C=100, gamma=0.5` di atas `char_wb` saja, jadi angka di sini **bukan**
+    reproduksi angka notebook: fitur dipatok ke `features.build_features()`
+    agar satu-satunya yang berbeda antar varian adalah pengklasifikasinya.
+
+    Varian ini **tidak pernah diekspor**: SVM tidak punya bentuk koefisien
+    linier yang bisa dijalankan mesin Dart. Hanya `lr_union` yang dikirim ke
+    aplikasi.
+    """
+    return Pipeline(
+        [
+            ("features", build_features()),
+            ("clf", SVC(kernel="rbf", C=C, gamma=gamma, cache_size=2000)),
+        ]
+    )
+
+
+#: Varian untuk tabel perbandingan di `compare_models.py`. Bukan artefak
+#: produksi: hanya `lr_union` (alias `build_model`) yang diekspor.
+MODEL_VARIANTS: dict[str, Callable[[], Pipeline]] = {
+    "nb_char": build_nb_model,
+    "lr_char": build_lr_char_model,
+    "lr_union": build_model,
+    "svm_rbf": build_svm_rbf_model,
+}
+
+
+def real_training_parts(
+    real_train: pd.DataFrame | None,
+    preprocessor: TextPreprocessor,
+    copies: int,
+    seed: int,
+) -> list[pd.DataFrame]:
+    """Baris struk asli untuk latihan: versi bersih + salinan ber-noise.
+
+    Teks struk asli sudah mengandung singkatan kasir, tetapi keluarannya di
+    aplikasi tetap melewati OCR yang bisa salah baca. Menambahkan salinan
+    ber-noise membuat model tidak hanya menghafal ejaan struk latihan.
+
+    Publik karena `compare_models.py` memakainya untuk lipatan CV: resep tiap
+    lipatan harus persis resep produksi, jadi tidak boleh ada salinan logika.
+    """
+    if real_train is None or not len(real_train):
+        return []
+    parts = [prepare(real_train, preprocessor)]
+    if copies > 0:
+        parts.append(augment(real_train, preprocessor, n_noisy=copies, seed=seed + 4))
+    return parts
+
+
+def base_training_frame(
+    train: pd.DataFrame,
+    catalog: pd.DataFrame | None,
+    preprocessor: TextPreprocessor,
+    held_out_products: set[str] | None = None,
+    n_noisy: int = DEFAULT_NOISE_COPIES,
+    seed: int = 1,
+) -> pd.DataFrame:
+    """Bagian frame latih yang tidak berubah antar lipatan CV.
+
+    Isinya: data sintetis ber-noise + baris katalog yang produknya bukan
+    held-out. Dipisahkan dari `training_frame` supaya `compare_models.py` bisa
+    menghitung augmentasi sekali dan hanya mengganti baris struk asli per
+    lipatan — tanpa mengubah resep.
+    """
+    parts = [augment(train, preprocessor, n_noisy=n_noisy, seed=seed)]
+    if catalog is not None and len(catalog):
+        catalog_prepared = prepare(catalog, preprocessor)
+        parts.append(exclude_products(catalog_prepared, held_out_products or set()))
+    return pd.concat(parts, ignore_index=True)
+
+
+def training_frame(
+    base: pd.DataFrame,
+    real_train: pd.DataFrame | None,
+    preprocessor: TextPreprocessor,
+    real_noise_copies: int = DEFAULT_REAL_NOISE_COPIES,
+    seed: int = 1,
+) -> pd.DataFrame:
+    """`base_training_frame` + baris struk asli (bersih dan ber-noise).
+
+    Satu-satunya tempat komposisi frame latih didefinisikan, sehingga model
+    evaluasi, model produksi, dan lipatan CV tidak bisa menyimpang resepnya.
+    """
+    parts = [base]
+    parts.extend(real_training_parts(real_train, preprocessor, real_noise_copies, seed))
+    return pd.concat(parts, ignore_index=True)
 
 
 def fit_eval_model(
@@ -250,6 +405,7 @@ def fit_eval_model(
     seed: int = 1,
     real_train: pd.DataFrame | None = None,
     real_noise_copies: int = DEFAULT_REAL_NOISE_COPIES,
+    model_factory: Callable[[], Pipeline] | None = None,
 ) -> Pipeline:
     """Model untuk pelaporan metrik: dilatih pada train (+ katalog bersih) saja.
 
@@ -257,37 +413,23 @@ def fit_eval_model(
     dilatih agar metrik pada `--real-test` mengukur generalisasi ke struk yang
     belum pernah dilihat, bukan mengukur model yang tidak pernah melihat struk
     asli sama sekali.
+
+    `model_factory` hanya dipakai `compare_models.py` untuk melatih varian
+    pembanding pada data latih yang persis sama. Default `None` memakai
+    `build_model(**params)` seperti biasa.
     """
     params = {**DEFAULT_PARAMS, **(params or {})}
-    parts = [augment(train, preprocessor, n_noisy=n_noisy, seed=seed)]
-    parts.extend(
-        _real_training_parts(real_train, preprocessor, real_noise_copies, seed)
+    base = base_training_frame(
+        train,
+        catalog,
+        preprocessor,
+        held_out_products=held_out_products,
+        n_noisy=n_noisy,
+        seed=seed,
     )
-    if catalog is not None and len(catalog):
-        catalog_prepared = prepare(catalog, preprocessor)
-        parts.append(exclude_products(catalog_prepared, held_out_products or set()))
-    training = pd.concat(parts, ignore_index=True)
-    return build_model(**params).fit(training["text"], training["kategori"])
-
-
-def _real_training_parts(
-    real_train: pd.DataFrame | None,
-    preprocessor: TextPreprocessor,
-    copies: int,
-    seed: int,
-) -> list[pd.DataFrame]:
-    """Baris struk asli untuk latihan: versi bersih + salinan ber-noise.
-
-    Teks struk asli sudah mengandung singkatan kasir, tetapi keluarannya di
-    aplikasi tetap melewati OCR yang bisa salah baca. Menambahkan salinan
-    ber-noise membuat model tidak hanya menghafal ejaan struk latihan.
-    """
-    if real_train is None or not len(real_train):
-        return []
-    parts = [prepare(real_train, preprocessor)]
-    if copies > 0:
-        parts.append(augment(real_train, preprocessor, n_noisy=copies, seed=seed + 4))
-    return parts
+    training = training_frame(base, real_train, preprocessor, real_noise_copies, seed)
+    model = model_factory() if model_factory is not None else build_model(**params)
+    return model.fit(training["text"], training["kategori"])
 
 
 def fit_production_model(
@@ -313,35 +455,22 @@ def fit_production_model(
         leaked = set(train_final["nama_produk"]) & test_products
         assert not leaked, f"produk uji bocor ke data latih: {sorted(leaked)[:5]}"
 
-    parts = [augment(train_final, preprocessor, n_noisy=n_noisy, seed=seed)]
-    parts.extend(
-        _real_training_parts(real_train, preprocessor, real_noise_copies, seed)
+    base = base_training_frame(
+        train_final,
+        catalog,
+        preprocessor,
+        held_out_products=test_products,
+        n_noisy=n_noisy,
+        seed=seed,
     )
-    if catalog is not None and len(catalog):
-        catalog_prepared = prepare(catalog, preprocessor)
-        parts.append(exclude_products(catalog_prepared, test_products))
-    training = pd.concat(parts, ignore_index=True)
+    training = training_frame(base, real_train, preprocessor, real_noise_copies, seed)
     model = build_model(**params).fit(training["text"], training["kategori"])
     return model, training
 
 
 # ---------------------------------------------------------------------------
-# Review margin
+# Ambang review
 # ---------------------------------------------------------------------------
-def decision_margins(model: Pipeline, texts) -> np.ndarray:
-    """Selisih skor log-joint peringkat 1 dan 2.
-
-    Identik dengan `TfidfPrediction.margin` di Dart. Posterior softmax tidak
-    dipakai karena saturasi di ~1.000, sehingga ambang posterior tidak pernah
-    aktif.
-    """
-    scores = model.predict_log_proba(texts)
-    if scores.shape[1] < 2:
-        return np.full(len(scores), np.inf)
-    ordered = np.sort(scores, axis=1)
-    return ordered[:, -1] - ordered[:, -2]
-
-
 def _labels(frame: pd.DataFrame) -> np.ndarray:
     """Ambil kolom label, apa pun namanya (`kategori` atau `label`)."""
     for column in ("kategori", "label"):
@@ -350,15 +479,27 @@ def _labels(frame: pd.DataFrame) -> np.ndarray:
     raise KeyError("frame harus punya kolom 'kategori' atau 'label'")
 
 
-def margin_table(model: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
-    margins = decision_margins(model, frame["text"])
+def _confidence(model: Pipeline, texts) -> np.ndarray:
+    """Probabilitas softmax top-1 untuk tiap teks."""
+    return model.predict_proba(texts).max(axis=1)
+
+
+def probability_table(model: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
+    """Cakupan dan akurasi item yang diterima untuk ambang 0,00-1,00.
+
+    Item diterima otomatis bila probabilitas top-1 >= ambang. Kolomnya
+    ``threshold, coverage, accuracy_accepted``; ambang naik berarti makin
+    sedikit item yang diterima (cakupan turun) tetapi makin akurat.
+    """
+    confidence = _confidence(model, frame["text"])
     correct = model.predict(frame["text"]) == _labels(frame)
     rows = []
-    for threshold in np.arange(0.0, 8.01, 0.25):
-        accepted = margins >= threshold
+    for step in range(101):
+        threshold = step / 100.0
+        accepted = confidence >= threshold
         rows.append(
             {
-                "margin": round(float(threshold), 2),
+                "threshold": threshold,
                 "coverage": float(accepted.mean()),
                 "accuracy_accepted": (
                     float(correct[accepted].mean()) if accepted.any() else float("nan")
@@ -368,32 +509,61 @@ def margin_table(model: Pipeline, frame: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def calibrate_review_margin(
+def calibrate_review_threshold(
     model: Pipeline,
     validation: pd.DataFrame,
-    target_accuracy: float = 0.95,
+    target_accuracy: float = 0.92,
     min_coverage: float = 0.60,
 ) -> tuple[float, pd.DataFrame]:
-    """Pilih margin dengan cakupan terlebar yang masih memenuhi target akurasi."""
-    table = margin_table(model, validation)
+    """Pilih ambang probabilitas terkecil yang memenuhi gate validasi.
+
+    Syaratnya ``coverage >= min_coverage`` dan ``accuracy_accepted >=
+    target_accuracy``. Ambang terkecil dipilih agar cakupan otomatis seluas
+    mungkin. Bila tidak ada yang memenuhi, pakai ambang dengan akurasi diterima
+    tertinggi (seri: cakupan lebih tinggi) dan beri peringatan berisi angka
+    terbaik yang sebenarnya — jangan diam-diam melonggarkan gate.
+
+    Bila tabel tidak punya satu pun baris berakurasi valid (validasi kosong
+    atau semua item ditolak), kembalikan ``1.0`` — artinya semua item masuk
+    review — dan beri peringatan, alih-alih melempar ``IndexError``.
+    """
+    table = probability_table(model, validation)
     eligible = table[
-        (table["accuracy_accepted"] >= target_accuracy)
-        & (table["coverage"] >= min_coverage)
+        (table["coverage"] >= min_coverage)
+        & (table["accuracy_accepted"] >= target_accuracy)
     ]
-    if eligible.empty:
-        return 4.0, table
-    chosen = float(
-        eligible.sort_values("coverage", ascending=False).iloc[0]["margin"]
+    if not eligible.empty:
+        chosen = float(eligible["threshold"].min())
+        return chosen, table
+
+    ranked = table.dropna(subset=["accuracy_accepted"]).sort_values(
+        ["accuracy_accepted", "coverage"], ascending=False
+    )
+    if ranked.empty:
+        warnings.warn(
+            "Tidak ada baris berakurasi valid pada tabel validasi; memakai "
+            "ambang 1.00 sehingga semua item masuk review",
+            stacklevel=2,
+        )
+        return 1.0, table
+
+    best = ranked.iloc[0]
+    chosen = float(best["threshold"])
+    warnings.warn(
+        "Tidak ada ambang review yang memenuhi "
+        f"coverage>={min_coverage:.2f} dan accuracy>={target_accuracy:.2f}; "
+        f"memakai ambang {chosen:.2f} dengan coverage={best['coverage']:.1%}, "
+        f"accuracy_accepted={best['accuracy_accepted']:.1%}",
+        stacklevel=2,
     )
     return chosen, table
 
 
 def review_report(
-    model: Pipeline, frame: pd.DataFrame, margin: float
+    model: Pipeline, frame: pd.DataFrame, threshold: float
 ) -> tuple[float, float]:
     """(cakupan, akurasi item yang diterima otomatis) pada [frame]."""
-    margins = decision_margins(model, frame["text"])
-    accepted = margins >= margin
+    accepted = _confidence(model, frame["text"]) >= threshold
     if not accepted.any():
         return 0.0, float("nan")
     correct = model.predict(frame["text"]) == _labels(frame)

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/currency_controller.dart';
 import '../navigation/app_nav.dart';
 import '../widgets/app_widgets.dart';
 import '../models/models.dart';
@@ -34,6 +35,7 @@ class TransactionSavedScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     ThemeScope.watch(context);
 
     return Scaffold(
@@ -113,7 +115,7 @@ class TransactionSavedScreen extends StatelessWidget {
                                 ),
                                 const Spacer(),
                                 Text(
-                                  rupiah(_total),
+                                  rupiah(_total, symbol: currency),
                                   style: TextStyle(
                                     fontSize: 19,
                                     fontWeight: FontWeight.w800,

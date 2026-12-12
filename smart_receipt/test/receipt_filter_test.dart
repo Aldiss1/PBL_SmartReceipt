@@ -210,13 +210,14 @@ void main() {
         ),
         minAmount: 10000,
         store: 'Indomaret',
-      ).summary,
+      ).summaryOf('Rp'),
       '1 Nov 2026 – 16 Nov 2026 · ≥ Rp10.000 · Indomaret',
     );
 
-    expect(const ReceiptFilter(maxAmount: 50000).summary, '≤ Rp50.000');
     expect(
-      const ReceiptFilter(minAmount: 5000, maxAmount: 50000).summary,
+        const ReceiptFilter(maxAmount: 50000).summaryOf('Rp'), '≤ Rp50.000');
+    expect(
+      const ReceiptFilter(minAmount: 5000, maxAmount: 50000).summaryOf('Rp'),
       'Rp5.000 – Rp50.000',
     );
     expect(
@@ -225,7 +226,7 @@ void main() {
           start: DateTime(2026, 11, 16),
           end: DateTime(2026, 11, 16),
         ),
-      ).summary,
+      ).summaryOf('Rp'),
       '16 Nov 2026',
     );
   });

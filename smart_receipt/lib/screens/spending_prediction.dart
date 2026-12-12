@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../theme/app_colors.dart';
+import '../theme/currency_controller.dart';
 import '../widgets/app_widgets.dart';
 import '../widgets/charts.dart';
 import '../models/models.dart';
@@ -145,6 +146,7 @@ class _PredictionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final List<Color>? bannerGradient = AppColors.spendBannerGradient;
     final DateTime nextMonth = SpendingAnalytics.addMonths(
       series.last.month,
@@ -199,7 +201,7 @@ class _PredictionCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(
-            rupiah(forecast.predicted.round()),
+            rupiah(forecast.predicted.round(), symbol: currency),
             style: TextStyle(
               fontSize: 32,
               fontWeight: FontWeight.w800,
@@ -333,9 +335,10 @@ class _MetricsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final List<List<String>> metrics = <List<String>>[
-      <String>['MAE', rupiah(forecast.mae.round())],
-      <String>['RMSE', rupiah(forecast.rmse.round())],
+      <String>['MAE', rupiah(forecast.mae.round(), symbol: currency)],
+      <String>['RMSE', rupiah(forecast.rmse.round(), symbol: currency)],
       <String>['R²', forecast.rSquared.toStringAsFixed(2)],
     ];
 
@@ -428,11 +431,12 @@ class _InsightCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String currency = CurrencyScope.watch(context).symbol;
     final bool up = forecast.slope >= 0;
     final String direction = up ? 'naik' : 'turun';
     final String text = 'Berdasarkan ${forecast.sampleCount} bulan histori, '
         'pengeluaran cenderung $direction sekitar '
-        '${rupiah(forecast.slope.abs().round())} per bulan. $_fitNote';
+        '${rupiah(forecast.slope.abs().round(), symbol: currency)} per bulan. $_fitNote';
 
     return Container(
       padding: const EdgeInsets.all(16),

@@ -31,6 +31,10 @@ dependencies:
   flutter:
     sdk: flutter
 
+  # On-device TFLite inference for the item category model
+  # (assets/model_kategori_linear.tflite). API docs: pub.dev/packages/flutter_litert
+  flutter_litert: ^4.2.0
+
   shared_preferences: ^2.3.2
 
   # Database Lokal
@@ -38,13 +42,9 @@ dependencies:
   path: ^1.8.3
   path_provider: ^2.1.0
 
-  # Image Picker & Processing
+  # Image Picker
   image_picker: ^1.0.4
-
-  # OCR: Google ML Kit on-device text recognition (Indonesian / Latin script).
   google_mlkit_text_recognition: ^0.14.0
-
-  # On-device image preprocessing: rotation, brightness, blur detection.
   image: ^4.2.0
 
   # State Management
@@ -62,11 +62,6 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
 
-  # Runs the real ML Kit pipeline on a device/emulator so OCR accuracy is
-  # measured against actual receipts, not simulated text.
-  integration_test:
-    sdk: flutter
-
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
   # activated in the `analysis_options.yaml` file located at the root of your
@@ -74,6 +69,8 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
   sqflite_common_ffi: ^2.4.3
+  integration_test:
+    sdk: flutter
 
 # `package:sqlite3` (pulled in by sqflite_common_ffi for tests) downloads a
 # prebuilt SQLite binary from GitHub during its build hook. That hook also runs
@@ -98,14 +95,16 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
-  # To add assets to your application, add an assets section, like this:
+  # Aset model kategori (dihasilkan `ML/train_real_model.py`), tabel aturan
+  # preprocessing, katalog produk, dan dataset evaluasi gate akurasi. Semuanya
+  # dibangkitkan/disalin dari `ML/`; jangan deklarasikan berkas yang belum ada,
+  # karena aset yang hilang menggagalkan build.
   assets:
-    - assets/model_kategori_produk.json
+    - assets/model_kategori_linear.bin
+    - assets/model_kategori_linear.tflite
     - assets/text_normalization_id.json
+    - assets/katalog_produk.json
     - assets/eval_dataset_dummy.json
-    # Receipt photos for the on-device OCR harness are deliberately NOT bundled:
-    # a release build should not carry ~70 MB of test images. They live under
-    # `test_assets/struk/` and `tool/ocr_assets.sh` copies them to the device.
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

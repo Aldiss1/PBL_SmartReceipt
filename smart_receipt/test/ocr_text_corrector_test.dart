@@ -349,4 +349,39 @@ void main() {
       expect(_fix('Sub Tota l 60.454'), contains('SUB TOTAL'));
     });
   });
+
+  group('confidence per baris dipertahankan', () {
+    test('koreksi teks tidak menghapus confidence ML Kit', () {
+      // ML Kit melaporkan confidence per baris dan parser memakainya untuk
+      // menandai item yang bacaannya meragukan. Koreksi teks hanya boleh
+      // mengubah teks, bukan skor: kalau skor ikut hilang, penanda itu tidak
+      // pernah muncul di perangkat.
+      final OcrRawResult raw = OcrRawResult(
+        lines: const <OcrLine>[
+          OcrLine(
+            text: 'SUSU 1 LITER',
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 18,
+            confidence: 0.31,
+          ),
+          OcrLine(
+            text: 'TOTAL 1O.OOO',
+            left: 0,
+            top: 22,
+            right: 100,
+            bottom: 40,
+            confidence: 0.88,
+          ),
+        ],
+        fullText: 'SUSU 1 LITER\nTOTAL 1O.OOO',
+      );
+
+      final OcrRawResult corrected = correctOcrText(raw);
+
+      expect(corrected.lines.first.confidence, 0.31);
+      expect(corrected.lines.last.confidence, 0.88);
+    });
+  });
 }

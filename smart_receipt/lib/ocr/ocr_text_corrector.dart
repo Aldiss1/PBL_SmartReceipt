@@ -45,6 +45,11 @@ OcrRawResult correctOcrText(OcrRawResult raw) {
         top: line.top,
         right: line.right,
         bottom: line.bottom,
+        // The confidence belongs to the source line, not to its spelling:
+        // correcting characters does not make the read any more reliable, and
+        // dropping the score would silently disable every confidence-based
+        // review flag downstream.
+        confidence: line.confidence,
       ),
   ];
 

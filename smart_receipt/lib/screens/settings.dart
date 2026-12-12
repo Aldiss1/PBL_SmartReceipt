@@ -122,7 +122,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     const _ProfileCard(),
                     const SizedBox(height: 20),
                     _SettingsGroup(
-                      title: 'Preferensi',
                       children: <Widget>[
                         _SwitchTile(
                           icon: Icons.dark_mode_outlined,
@@ -144,21 +143,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           title: 'Bahasa',
                           trailingText: 'Indonesia',
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    _SettingsGroup(
-                      title: 'Lainnya',
-                      children: <Widget>[
+                        const _Divider(),
                         const _LinkTile(
                           icon: Icons.info_outline,
                           title: 'Tentang Aplikasi',
                           trailingText: '1.0.0',
-                        ),
-                        const _Divider(),
-                        const _LinkTile(
-                          icon: Icons.help_outline,
-                          title: 'Bantuan & Dukungan',
                         ),
                       ],
                     ),
@@ -233,39 +222,20 @@ class _ProfileCard extends StatelessWidget {
   }
 }
 
+/// Rounded card that groups the settings rows, with a hairline between them.
 class _SettingsGroup extends StatelessWidget {
-  const _SettingsGroup({this.title, required this.children});
+  const _SettingsGroup({required this.children});
 
-  final String? title;
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        if (title != null) ...<Widget>[
-          Padding(
-            padding: const EdgeInsets.only(left: 4, bottom: 10),
-            child: Text(
-              title!,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.4,
-                color: AppColors.textLabel,
-              ),
-            ),
-          ),
-        ],
-        Container(
-          decoration: BoxDecoration(
-            color: AppColors.card,
-            borderRadius: BorderRadius.circular(18),
-          ),
-          child: Column(children: children),
-        ),
-      ],
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(children: children),
     );
   }
 }
@@ -282,6 +252,11 @@ class _Divider extends StatelessWidget {
   }
 }
 
+/// A settings row: icon, title, optional current value.
+///
+/// No chevron and no tap target. Every row that used this widget either opens
+/// a screen that does not exist yet or cannot be changed at all, so the chevron
+/// promised an action that never happened.
 class _LinkTile extends StatelessWidget {
   const _LinkTile({
     required this.icon,
@@ -293,49 +268,52 @@ class _LinkTile extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? trailingText;
+
+  /// Optional: when set the whole tile is tappable (currency picker). Tiles
+  /// without it stay inert and lose the ripple.
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: <Widget>[
-            IconBox(
-              icon: icon,
-              size: 36,
-              iconSize: 18,
-              background: AppColors.iconBox,
-              color: AppColors.iconMuted,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Text(
-                title,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textDark,
-                ),
+    final Widget row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Row(
+        children: <Widget>[
+          IconBox(
+            icon: icon,
+            size: 36,
+            iconSize: 18,
+            background: AppColors.iconBox,
+            color: AppColors.iconMuted,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textDark,
               ),
             ),
-            if (trailingText != null)
-              Text(
-                trailingText!,
-                style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
-              ),
-            const SizedBox(width: 6),
+          ),
+          if (trailingText != null)
+            Text(
+              trailingText!,
+              style: TextStyle(fontSize: 12.5, color: AppColors.textMuted),
+            ),
+          if (onTap != null) const SizedBox(width: 4),
+          if (onTap != null)
             Icon(
               Icons.chevron_right,
-              size: 20,
+              size: 18,
               color: AppColors.textMuted,
             ),
-          ],
-        ),
+        ],
       ),
     );
+    if (onTap == null) return row;
+    return InkWell(onTap: onTap, child: row);
   }
 }
 

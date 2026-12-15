@@ -315,8 +315,9 @@ Dipakai di `analysis.dart` (tren 6 bulan) dan `spending_prediction.dart` (aktual
 | 9 | Detail | `transaction_detail.dart` | Stateless | Rincian item & total |
 | 10 | Analisis | `analysis.dart` | Stateful | Periode, kategori, evaluasi model, tren |
 | 11 | Prediksi | `spending_prediction.dart` | Stateless | Regresi linear + metrik |
-| 12 | Pengaturan | `settings.dart` | Stateful | Tema, preferensi, dataset ML |
+| 12 | Pengaturan | `settings.dart` | Stateful | Tema, mata uang, profil |
 | 13 | Empty State | `empty_state.dart` | Stateless | Komponen kosong reusable + versi layar penuh |
+| 14 | Profil | `profile.dart` | Stateful | Ubah nama tampilan dan foto profil |
 
 ### 7.1 Splash (`splash_screen.dart`)
 
@@ -331,8 +332,8 @@ Dipakai di `analysis.dart` (tren 6 bulan) dan `spending_prediction.dart` (aktual
 
 Susunan `SingleChildScrollView`:
 
-1. `_Header` — "Beranda", ikon notifikasi, avatar 40 px.
-2. `_GreetingSection` — label "DASHBOARD FINANSIAL", sapaan, dan `_DateChip` (bulan/tahun + ikon kalender).
+1. `_Header` — "Beranda", ikon notifikasi, `ProfileAvatar` 40 px (foto atau inisial dari `ProfileScope`).
+2. `_GreetingSection` — label "DASHBOARD FINANSIAL", sapaan `Selamat datang, <nama depan>` dari `ProfileScope`, dan `_DateChip` (bulan/tahun + ikon kalender).
 3. `_MonthlySpendCard` — tinggi tetap 158, banner gradient/solid, nominal 32 pt, ikon `center_focus_strong` di pojok, `_GrowthBadge` (persentase naik/turun vs bulan lalu).
 4. `_StatsRow` — dua `_StatCard`: jumlah struk dan rata-rata per hari. Memakai `Text.rich` untuk nilai + suffix.
 5. `_CategoryCard` — maksimal 4 kategori teratas; setiap `_CategoryRow` berisi titik warna, nama, persen, nominal, dan bar `Stack` + `FractionallySizedBox` + penanda titik pada kategori pertama.
@@ -441,16 +442,24 @@ Semua penyaringan terjadi di memori atas `ReceiptProvider.receipts`; tidak ada q
 
 ### 7.12 Pengaturan (`settings.dart`)
 
-- `_ProfileCard` — avatar inisial "R", nama, email, chevron.
+- `_ProfileCard` — `ProfileAvatar` (foto atau inisial nama dari `ProfileScope`), nama dari `profileController`, chevron; bisa diketuk dan membuka layar Profil. Tidak ada email karena aplikasi tidak memakai akun/login.
 - `_SettingsGroup` — kartu bersudut 18 px tanpa judul, membungkus `_LinkTile` / `_SwitchTile` dengan `_Divider` bergeser 64 px.
-- Satu kartu berisi empat baris, berurutan: switch "Mode Gelap" (terhubung ke `themeController`), "Mata Uang" (`IDR (Rp)`), "Bahasa" (`Indonesia`), dan "Tentang Aplikasi" (`1.0.0`).
-- `_LinkTile` tidak menggambar chevron dan tidak punya `onTap`: semua baris di Pengaturan memang tidak membuka apa pun, jadi panah "›" hanya akan menjanjikan aksi yang tidak terjadi.
+- Satu kartu berisi empat baris, berurutan: switch "Mode Gelap" (terhubung ke `themeController`), "Mata Uang" (`IDR (Rp)`, membuka bottom sheet pilihan mata uang), "Bahasa" (`Indonesia`), dan "Tentang Aplikasi" (`1.0.0`).
+- `_LinkTile` menggambar chevron hanya bila `onTap` diisi; baris tanpa aksi (Bahasa, Tentang Aplikasi) tampil datar tanpa panah.
 - Grup "Data & Machine Learning" sudah dihapus, termasuk baris "Kategori & Label", "Kelola Dataset", dan "Latih Ulang Model". Koreksi kategori tetap direkam `CorrectionTrainingService` saat pengguna memperbaiki kategori di layar Review; yang hilang hanya UI untuk melihat jumlahnya di Pengaturan.
 - Baris "Bantuan & Dukungan" dihapus karena tidak punya aksi maupun tujuan.
 
 ### 7.13 Empty State (`empty_state.dart`)
 
 `EmptyStateView` reusable: ilustrasi lingkaran `iconBox` 132 px + badge oranye, judul, pesan, dan `PrimaryButton` (`expanded: false`). `EmptyStateScreen` membungkusnya dengan `AppTopBar` + `FloatingNavBody` untuk pemakaian full-screen.
+
+### 7.14 Profil (`profile.dart`)
+
+- `AppTopBar(title: 'Profil', onBack: ...)` + `SingleChildScrollView`.
+- `ProfileAvatar` 104 px di tengah (foto bila ada, inisial di atas `avatarColor(name)` bila belum) dengan badge kamera; ketuk avatar atau tombol "Ubah Foto" membuka bottom sheet berisi "Pilih dari Galeri" dan, bila sudah ada foto, "Hapus Foto".
+- Foto dari galeri dibatasi 512 px (`imageQuality: 85`) lalu disimpan permanen lewat `ProfileAvatarStore` ke `<documents>/profile_images/avatar_<timestamp>.<ext>`; file lama dihapus saat diganti atau dihapus.
+- `TextField` "Nama" (maks 40 karakter) + `PrimaryButton` "Simpan": nama di-trim, nama kosong ditolak dengan pesan "Nama tidak boleh kosong", dan keberhasilan memunculkan SnackBar "Nama disimpan".
+- Tidak ada input email dan tidak ada login. Nama dan foto dibaca lewat `ProfileScope.watch(context)`; nilai disimpan di SharedPreferences (`profile_name`, `profile_avatar_path`) lewat `profileController` dan ikut tampil di sapaan serta avatar Beranda (`Selamat datang, <nama depan>`).
 
 ---
 

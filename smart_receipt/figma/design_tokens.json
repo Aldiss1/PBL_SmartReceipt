@@ -1,0 +1,194 @@
+{
+  "$metadata": {
+    "tokenSetOrder": [
+      "core",
+      "light",
+      "dark"
+    ]
+  },
+  "core": {
+    "spacing": {
+      "screenHorizontal": { "value": "22px", "type": "spacing" },
+      "blockXs": { "value": "8px", "type": "spacing" },
+      "blockSm": { "value": "12px", "type": "spacing" },
+      "blockMd": { "value": "14px", "type": "spacing" },
+      "blockLg": { "value": "18px", "type": "spacing" },
+      "blockXl": { "value": "22px", "type": "spacing" },
+      "cardPaddingSm": { "value": "14px", "type": "spacing" },
+      "cardPaddingMd": { "value": "16px", "type": "spacing" },
+      "cardPaddingLg": { "value": "20px", "type": "spacing" },
+      "bottomNavHeight": { "value": "108px", "type": "sizing" }
+    },
+    "borderRadius": {
+      "progress": { "value": "6px", "type": "borderRadius" },
+      "chip": { "value": "8px", "type": "borderRadius" },
+      "filterPill": { "value": "12px", "type": "borderRadius" },
+      "button": { "value": "15px", "type": "borderRadius" },
+      "card": { "value": "18px", "type": "borderRadius" },
+      "panel": { "value": "20px", "type": "borderRadius" },
+      "banner": { "value": "22px", "type": "borderRadius" },
+      "viewfinder": { "value": "24px", "type": "borderRadius" },
+      "sheet": { "value": "26px", "type": "borderRadius" },
+      "logoTile": { "value": "30px", "type": "borderRadius" },
+      "navPill": { "value": "33px", "type": "borderRadius" },
+      "full": { "value": "9999px", "type": "borderRadius" }
+    },
+    "typography": {
+      "heroAmount": {
+        "value": { "fontSize": "32px", "fontWeight": "800", "lineHeight": "1.15" },
+        "type": "typography"
+      },
+      "bannerAmount": {
+        "value": { "fontSize": "30px", "fontWeight": "800", "lineHeight": "1.15" },
+        "type": "typography"
+      },
+      "screenTitle": {
+        "value": { "fontSize": "20px", "fontWeight": "700", "lineHeight": "1.25" },
+        "type": "typography"
+      },
+      "statValue": {
+        "value": { "fontSize": "19px", "fontWeight": "800", "lineHeight": "1.2" },
+        "type": "typography"
+      },
+      "sectionTitle": {
+        "value": { "fontSize": "15px", "fontWeight": "700", "lineHeight": "1.3" },
+        "type": "typography"
+      },
+      "button": {
+        "value": { "fontSize": "14.5px", "fontWeight": "700", "lineHeight": "1.2" },
+        "type": "typography"
+      },
+      "cardTitle": {
+        "value": { "fontSize": "14px", "fontWeight": "700", "lineHeight": "1.35" },
+        "type": "typography"
+      },
+      "body": {
+        "value": { "fontSize": "13px", "fontWeight": "400", "lineHeight": "1.5" },
+        "type": "typography"
+      },
+      "caption": {
+        "value": { "fontSize": "12px", "fontWeight": "500", "lineHeight": "1.35" },
+        "type": "typography"
+      },
+      "micro": {
+        "value": { "fontSize": "10.5px", "fontWeight": "600", "lineHeight": "1.2" },
+        "type": "typography"
+      }
+    },
+    "avatar": {
+      "green": { "value": "#1FA855", "type": "color" },
+      "sky": { "value": "#0EA5E9", "type": "color" },
+      "violet": { "value": "#8B5CF6", "type": "color" },
+      "pink": { "value": "#EC4899", "type": "color" },
+      "amber": { "value": "#F59E0B", "type": "color" },
+      "red": { "value": "#EF4444", "type": "color" },
+      "teal": { "value": "#14B8A6", "type": "color" },
+      "indigo": { "value": "#6366F1", "type": "color" }
+    }
+  },
+  "light": {
+    "color": {
+      "bg": { "value": "#F9F9FF", "type": "color" },
+      "card": { "value": "#FFFFFF", "type": "color" },
+      "border": { "value": "#EDEFF7", "type": "color" },
+      "textDark": { "value": "#151C27", "type": "color" },
+      "textLabel": { "value": "#5B6472", "type": "color" },
+      "textMuted": { "value": "#8A8D97", "type": "color" },
+      "navy": { "value": "#131A33", "type": "color" },
+      "orange": { "value": "#FEA619", "type": "color" },
+      "amber": { "value": "#8C5D10", "type": "color" },
+      "green": { "value": "#009668", "type": "color" },
+      "red": { "value": "#E5484D", "type": "color" },
+      "redSoft": { "value": "#FCE9EA", "type": "color" },
+      "greenSoft": { "value": "#E1F4EC", "type": "color" },
+      "amberSoft": { "value": "#FCEFD8", "type": "color" },
+      "lavender": { "value": "#E2E8F8", "type": "color" },
+      "iconBox": { "value": "#E7EEFE", "type": "color" },
+      "track": { "value": "#E7EEFE", "type": "color" },
+      "promoBg": { "value": "#E8EBF8", "type": "color" },
+      "chipText": { "value": "#6B7280", "type": "color" },
+      "iconMuted": { "value": "#3A4152", "type": "color" },
+      "heroTrack": { "value": "#DCE2F3", "type": "color" },
+      "onNavy": { "value": "#FEA619", "type": "color" },
+      "switchActive": { "value": "#FEA619", "type": "color" },
+      "buttonBg": { "value": "#131A33", "type": "color" },
+      "onButton": { "value": "#FFFFFF", "type": "color" },
+      "brandIcon": { "value": "#FEA619", "type": "color" },
+      "onSpendBanner": { "value": "#FFFFFF", "type": "color" },
+      "onSpendBannerMuted": { "value": "#9BA3B5", "type": "color" },
+      "onSpendBannerSubtle": { "value": "#C7CBD6", "type": "color" },
+      "spendBannerAccent": { "value": "#FEA619", "type": "color" },
+      "spendBannerObjectBg": { "value": "#FFFFFF1A", "type": "color" }
+    },
+    "gradient": {
+      "spendBanner": { "value": "linear-gradient(135deg, #141A34 0%, #1B2036 50%, #3B3730 100%)", "type": "color" },
+      "viewfinder": { "value": "linear-gradient(135deg, #141A34 0%, #1B2036 50%, #2A2E3F 100%)", "type": "color" },
+      "panel": { "value": "linear-gradient(135deg, #141A34 0%, #232A46 100%)", "type": "color" },
+      "brand": { "value": "linear-gradient(135deg, #141A34 0%, #232A46 100%)", "type": "color" }
+    },
+    "category": {
+      "makanan": { "value": "#FEA619", "type": "color" },
+      "minuman": { "value": "#4C8DF6", "type": "color" },
+      "rumahTangga": { "value": "#8C5D10", "type": "color" },
+      "perawatanDiri": { "value": "#B45BCB", "type": "color" },
+      "kesehatan": { "value": "#009668", "type": "color" },
+      "transportasi": { "value": "#3D445C", "type": "color" },
+      "elektronik": { "value": "#5B6472", "type": "color" },
+      "pakaian": { "value": "#DB6B8C", "type": "color" },
+      "lainnya": { "value": "#8A8D97", "type": "color" }
+    }
+  },
+  "dark": {
+    "color": {
+      "bg": { "value": "#000000", "type": "color" },
+      "card": { "value": "#1C1C1C", "type": "color" },
+      "border": { "value": "#262626", "type": "color" },
+      "textDark": { "value": "#FFFFFF", "type": "color" },
+      "textLabel": { "value": "#C7C7C7", "type": "color" },
+      "textMuted": { "value": "#A8A8A8", "type": "color" },
+      "navy": { "value": "#0095F6", "type": "color" },
+      "orange": { "value": "#FA7E1E", "type": "color" },
+      "amber": { "value": "#FCAF45", "type": "color" },
+      "green": { "value": "#78DE45", "type": "color" },
+      "red": { "value": "#ED4956", "type": "color" },
+      "redSoft": { "value": "#2A1416", "type": "color" },
+      "greenSoft": { "value": "#15260E", "type": "color" },
+      "amberSoft": { "value": "#2A2110", "type": "color" },
+      "lavender": { "value": "#262626", "type": "color" },
+      "iconBox": { "value": "#262626", "type": "color" },
+      "track": { "value": "#363636", "type": "color" },
+      "promoBg": { "value": "#1C1C1C", "type": "color" },
+      "chipText": { "value": "#E0E0E0", "type": "color" },
+      "iconMuted": { "value": "#A8A8A8", "type": "color" },
+      "heroTrack": { "value": "#FFFFFF55", "type": "color" },
+      "onNavy": { "value": "#FFFFFF", "type": "color" },
+      "switchActive": { "value": "#FEA619", "type": "color" },
+      "buttonBg": { "value": "#FEA619", "type": "color" },
+      "onButton": { "value": "#2A1B00", "type": "color" },
+      "brandSolid": { "value": "#FEA619", "type": "color" },
+      "brandIcon": { "value": "#000000", "type": "color" },
+      "spendBanner": { "value": "#FEA619", "type": "color" },
+      "onSpendBanner": { "value": "#2A1B00", "type": "color" },
+      "onSpendBannerMuted": { "value": "#5C3D00", "type": "color" },
+      "onSpendBannerSubtle": { "value": "#FEA619", "type": "color" },
+      "spendBannerAccent": { "value": "#FEA619", "type": "color" },
+      "spendBannerObjectBg": { "value": "#2A1B00", "type": "color" }
+    },
+    "gradient": {
+      "viewfinder": { "value": "linear-gradient(135deg, #121212 0%, #1C1C1C 50%, #262626 100%)", "type": "color" },
+      "panel": { "value": "linear-gradient(135deg, #1C1C1C 0%, #262626 100%)", "type": "color" },
+      "brand": { "value": "linear-gradient(135deg, #FEDA75 0%, #FA7E1E 25%, #D62976 50%, #962FBF 75%, #4F5BD5 100%)", "type": "color" }
+    },
+    "category": {
+      "makanan": { "value": "#FA7E1E", "type": "color" },
+      "minuman": { "value": "#0095F6", "type": "color" },
+      "rumahTangga": { "value": "#FCAF45", "type": "color" },
+      "perawatanDiri": { "value": "#962FBF", "type": "color" },
+      "kesehatan": { "value": "#78DE45", "type": "color" },
+      "transportasi": { "value": "#4F5BD5", "type": "color" },
+      "elektronik": { "value": "#D62976", "type": "color" },
+      "pakaian": { "value": "#ED4956", "type": "color" },
+      "lainnya": { "value": "#A8A8A8", "type": "color" }
+    }
+  }
+}
